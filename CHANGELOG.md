@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Refactors
+- Database modules load in any order, without depending on which one is imported first.
+
 ## v1.16.2 (2026-11-19)
 
 ### Fixes

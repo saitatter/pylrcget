@@ -4,8 +4,7 @@ import logging
 import os
 import sqlite3
 
-from db.database import CURRENT_DB_VERSION
-from db.schema import SCHEMA_V1_SQL
+from db.schema import CURRENT_DB_VERSION, SCHEMA_V1_SQL
 from lyrics.source_settings import (
     load_lyrics_source_settings,
     merge_lyrics_source_settings,

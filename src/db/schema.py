@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+# Public DB version (single source of truth for the app)
+CURRENT_DB_VERSION = 6
+
 SCHEMA_V1_SQL = """
 CREATE TABLE directories (
     id INTEGER PRIMARY KEY,
