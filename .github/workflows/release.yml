@@ -105,7 +105,7 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt pyinstaller
+          pip install -r requirements.txt pyinstaller "Pillow==12.3.0"
 
       - name: Build executable
         run: pyinstaller --noconfirm pylrcget.spec
@@ -122,37 +122,21 @@ jobs:
         if: runner.os != 'Windows'
         run: mv dist/pylrcget-portable "${{ matrix.portable_name }}"
 
-      - name: Prepare macOS app bundle
-        if: runner.os == 'macOS'
+      - name: Start the packaged apps
+        shell: bash
+        env:
+          PORTABLE: ${{ matrix.portable_name }}
         run: |
-          mkdir -p dist/PyLrcGet.app/Contents/MacOS
-          cat > dist/PyLrcGet.app/Contents/Info.plist <<EOF
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0">
-          <dict>
-            <key>CFBundleDisplayName</key>
-            <string>PyLrcGet</string>
-            <key>CFBundleExecutable</key>
-            <string>pylrcget</string>
-            <key>CFBundleIdentifier</key>
-            <string>com.saitatter.pylrcget</string>
-            <key>CFBundleName</key>
-            <string>PyLrcGet</string>
-            <key>CFBundlePackageType</key>
-            <string>APPL</string>
-            <key>CFBundleShortVersionString</key>
-            <string>${{ needs.release.outputs.version }}</string>
-            <key>CFBundleVersion</key>
-            <string>${{ needs.release.outputs.version }}</string>
-            <key>LSMinimumSystemVersion</key>
-            <string>11.0</string>
-            <key>NSHighResolutionCapable</key>
-            <true/>
-          </dict>
-          </plist>
-          EOF
-          cp -R dist/pylrcget/. dist/PyLrcGet.app/Contents/MacOS/
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            sudo apt-get update
+            sudo apt-get install --yes --no-install-recommends libegl1 libgl1 libpulse0 libva-drm2 libva-x11-2 libva2 libxkbcommon0
+          fi
+          case "$RUNNER_OS" in
+            macOS) app=dist/PyLrcGet.app/Contents/MacOS/pylrcget ;;
+            Windows) app=dist/pylrcget/pylrcget.exe ;;
+            *) app=dist/pylrcget/pylrcget ;;
+          esac
+          python tools/smoke_packaged_app.py "$app" "$PORTABLE"
 
       - name: Package archive (Windows)
         if: runner.os == 'Windows'

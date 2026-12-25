@@ -1,5 +1,6 @@
 from pathlib import Path
 import sys
+import tomllib
 from PyInstaller.utils.hooks import collect_data_files
 
 
@@ -89,3 +90,22 @@ coll = COLLECT(
     upx_exclude=[],
     name="pylrcget",
 )
+
+if sys.platform == "darwin":
+    # An app bundle needs PyInstaller's own layout: the bootloader looks for
+    # Python in Contents/Frameworks, so copying the folder build cannot start.
+    VERSION = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+    app = BUNDLE(
+        coll,
+        name="PyLrcGet.app",
+        icon=str(ROOT / "src" / "ui" / "assets" / "app-icon.ico"),
+        bundle_identifier="com.saitatter.pylrcget",
+        version=VERSION,
+        info_plist={
+            "CFBundleDisplayName": "PyLrcGet",
+            "CFBundleName": "PyLrcGet",
+            "CFBundleVersion": VERSION,
+            "LSMinimumSystemVersion": "11.0",
+            "NSHighResolutionCapable": True,
+        },
+    )

@@ -78,5 +78,6 @@ node_modules/
 tools/*
 !tools/release_notes.py
 !tools/release_banner.py
+!tools/smoke_packaged_app.py
 !tools/capture_screenshots.py
 !tools/benchmark_ai_embedded.py
