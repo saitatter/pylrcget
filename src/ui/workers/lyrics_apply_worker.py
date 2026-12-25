@@ -171,7 +171,7 @@ class LyricsApplyCandidatesWorker(QThread):
             title = str(track.title or "").strip()
             artist_name = str(track.artist_name or "").strip()
             album_name = str(track.album_name or "").strip()
-        except (sqlite3.Error, AttributeError, TypeError):
+        except (sqlite3.Error, KeyError, AttributeError, TypeError):
             title = str(candidate.track_name or "").strip()
             artist_name = str(candidate.artist_name or "").strip()
             album_name = str(candidate.album_name or "").strip()

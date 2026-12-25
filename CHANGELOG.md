@@ -7,6 +7,7 @@
 - Refreshing an MP3, M4A or WAV track, or dropping one into the window, keeps its real title and album instead of showing the file name and "Unknown Album".
 - Searching works in the Album Artists tab.
 - Lyrics files saved as UTF-16, UTF-8 with a byte order mark or the system code page are read correctly.
+- Refreshing, selecting or playing a track that has disappeared no longer raises an error.
 
 ### Refactors
 - Database modules load in any order, without depending on which one is imported first.

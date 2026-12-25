@@ -18,6 +18,7 @@ from db.query_modules.entity_queries import (
     get_album_rows_by_album_artist,
 )
 from db.query_modules.track_queries import (
+    get_track_by_id,
     refresh_track_from_file,
     update_track_dirty_lyrics,
     update_track_synced_lyrics,
@@ -104,6 +105,10 @@ class RescanPreservesTracksTests(unittest.TestCase):
         audio.save()
         track = refresh_track_from_file(self.db, self.track_id)
         self.assertEqual((track.title, track.album_name), ("Real Title", "Real Album"))
+
+    def test_missing_track_raises_key_error(self):
+        with self.assertRaises(KeyError):
+            get_track_by_id(self.db, 9999)
 
     def test_lyrics_files_in_common_windows_encodings(self):
         path = self.music / "text.lrc"

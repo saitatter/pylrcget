@@ -215,7 +215,7 @@ class LyricsDownloadController(QObject):
                 logger.warning("Failed to refresh current view after lyrics download: %s", exc)
         try:
             self._refresh_history()
-        except (sqlite3.Error, AttributeError) as exc:
+        except (sqlite3.Error, KeyError, AttributeError) as exc:
             logger.warning("Failed to refresh history after lyrics download: %s", exc)
 
         stats_dict: BulkDownloadStats = {
@@ -501,7 +501,7 @@ class LyricsDownloadController(QObject):
             try:
                 updated = get_track_by_id(self._app_state.db, int(current_track_id))
                 self._set_track_lyrics_views(updated)
-            except (sqlite3.Error, AttributeError, TypeError) as exc:
+            except (sqlite3.Error, KeyError, AttributeError, TypeError) as exc:
                 logger.warning("Failed to refresh applied lyrics for track %s: %s", current_track_id, exc)
         self._refresh_history()
         tracks = "track" if applied_count == 1 else "tracks"
@@ -544,7 +544,7 @@ class LyricsDownloadController(QObject):
             title = str(track.title or "").strip()
             artist_name = str(track.artist_name or "").strip()
             album_name = str(track.album_name or "").strip()
-        except (sqlite3.Error, AttributeError, TypeError):
+        except (sqlite3.Error, KeyError, AttributeError, TypeError):
             title = ""
             artist_name = ""
             album_name = ""
@@ -594,7 +594,7 @@ class LyricsDownloadController(QObject):
             return
         try:
             record_download_history_batch(self._app_state.db, self._pending_history_entries)
-        except (sqlite3.Error, AttributeError) as exc:
+        except (sqlite3.Error, KeyError, AttributeError) as exc:
             logger.warning("Failed to record batch download history: %s", exc)
         finally:
             self._pending_history_entries = []

@@ -1295,14 +1295,17 @@ class MainWindow(QMainWindow):
             )
             return
 
+        try:
+            track = get_track_by_id(self.app_state.db, track_id)
+        except KeyError:
+            self._show_status_message("This track is no longer in the library.", 3000)
+            return
+
         self._queue_ids = self.track_list.current_queue_track_ids()
         try:
             self._queue_index = self._queue_ids.index(int(track_id))
         except ValueError:
             self._queue_index = -1
-
-        track = get_track_by_id(self.app_state.db, track_id)
-
 
         path = self._track_playback_path(track)
         meta = self._now_playing_meta(track)
@@ -2538,7 +2541,7 @@ class MainWindow(QMainWindow):
             if track.album_id is None:
                 return None
             return tracks_album((int(track.album_id),), label=self._display_album_name(track.album_name))
-        except (sqlite3.Error, AttributeError, TypeError):
+        except (sqlite3.Error, KeyError, AttributeError, TypeError):
             return None
 
     def _route_for_current_track_artist(self, track_id: int) -> LibraryRoute | None:
@@ -2547,7 +2550,7 @@ class MainWindow(QMainWindow):
             if track.artist_id is None:
                 return None
             return tracks_artist((int(track.artist_id),), label=self._display_artist_name(track.artist_name))
-        except (sqlite3.Error, AttributeError, TypeError):
+        except (sqlite3.Error, KeyError, AttributeError, TypeError):
             return None
 
     def _navigate_current_track_album(self, track_id: int) -> None:

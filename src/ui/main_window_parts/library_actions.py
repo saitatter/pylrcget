@@ -223,7 +223,7 @@ def refresh_tracks(window, track_ids: list[int]) -> None:
                 refreshed = get_track_by_id(window.app_state.db, int(current_track_id))
                 window._update_current_player_track_meta(refreshed)
                 window._set_track_lyrics_views(refreshed)
-            except (sqlite3.Error, AttributeError, TypeError) as exc:
+            except (sqlite3.Error, KeyError, AttributeError, TypeError) as exc:
                 logger.warning("Failed to refresh active track after disk refresh: %s", exc)
 
         if removed_ids or failed_ids:

@@ -84,7 +84,7 @@ class PublishHistoryController(QObject):
                     publish_kind="synced" if is_synced else "plain",
                     lrclib_instance=self._normalize_lrclib_base(get_config(self._app_state.db).lrclib_instance),
                 )
-            except (sqlite3.Error, AttributeError) as exc:
+            except (sqlite3.Error, KeyError, AttributeError) as exc:
                 logger.warning("Failed to record publish history: %s", exc)
             else:
                 self._refresh_history()
@@ -156,13 +156,13 @@ class PublishHistoryController(QObject):
                         publish_kind=kind,
                         lrclib_instance=lrclib_url,
                     )
-                except (sqlite3.Error, AttributeError) as exc:
+                except (sqlite3.Error, KeyError, AttributeError) as exc:
                     logger.warning("Failed to record publish history for track %s: %s", track_id, exc)
             else:
                 try:
                     track = get_track_by_id(self._app_state.db, int(track_id))
                     track_label = f"{track.artist_name} - {track.title}".strip(" -") or track_label
-                except (sqlite3.Error, AttributeError):
+                except (sqlite3.Error, KeyError, AttributeError):
                     pass
             if self._overlay is not None:
                 self._overlay.append_result(track_label, message, ok)

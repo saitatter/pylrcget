@@ -53,6 +53,8 @@ def get_track_by_id(db: sqlite3.Connection, track_id: int) -> Track:
         """,
         (int(track_id),),
     ).fetchone()
+    if row is None:
+        raise KeyError(f"Track not found: {track_id}")
     return Track.from_row(row)
 
 
