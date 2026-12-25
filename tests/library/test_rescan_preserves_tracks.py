@@ -1,0 +1,79 @@
+import os
+import sqlite3
+import tempfile
+import unittest
+import wave
+from pathlib import Path
+from unittest.mock import patch
+
+from db.database import initialize_database
+from db.query_modules.track_queries import (
+    update_track_dirty_lyrics,
+    update_track_synced_lyrics,
+)
+from ui.workers.library_scanner import LibraryScanner
+
+
+class RescanPreservesTracksTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.music = Path(tmp.name) / "Music"
+        self.music.mkdir()
+        self.audio = self.music / "song.wav"
+        with wave.open(str(self.audio), "wb") as handle:
+            handle.setnchannels(1)
+            handle.setsampwidth(2)
+            handle.setframerate(8000)
+            handle.writeframes(b"\0\0" * 8000)
+        self.db = initialize_database(tmp.name)
+        self.addCleanup(self.db.close)
+        self.db_path = str(Path(tmp.name) / "pylrcget.db.sqlite3")
+        self.scan()
+        self.track_id = self.row()["id"]
+
+    def scan(self):
+        results = []
+        scanner = LibraryScanner(self.db_path, [str(self.music)], scan_worker_count=1)
+        scanner.finished_signal.connect(lambda ok, message: results.append((ok, message)))
+        scanner.run()
+        self.assertTrue(results and results[0][0], results)
+
+    def row(self) -> sqlite3.Row:
+        return self.db.execute("SELECT * FROM tracks").fetchone()
+
+    def touch_audio(self):
+        stat = self.audio.stat()
+        os.utime(self.audio, ns=(stat.st_atime_ns, stat.st_mtime_ns + 5_000_000_000))
+
+    def test_changed_audio_keeps_id_draft_and_database_only_lyrics(self):
+        update_track_synced_lyrics(self.db, self.track_id, "[00:01.00]Saved", "Saved")
+        update_track_dirty_lyrics(self.db, self.track_id, "[00:01.00]Draft", "Draft")
+        self.touch_audio()
+        self.scan()
+        row = self.row()
+        self.assertEqual(row["id"], self.track_id)
+        self.assertEqual(row["lrc_lyrics"], "[00:01.00]Saved")
+        self.assertEqual(row["dirty_lrc_lyrics"], "[00:01.00]Draft")
+        self.assertEqual(row["dirty_lyrics_present"], 1)
+
+    def test_new_sidecar_updates_saved_lyrics_but_keeps_the_draft(self):
+        update_track_dirty_lyrics(self.db, self.track_id, "[00:01.00]Draft", "Draft")
+        self.audio.with_suffix(".lrc").write_text("[00:02.00]Sidecar\n", encoding="utf-8")
+        self.scan()
+        row = self.row()
+        self.assertEqual(row["id"], self.track_id)
+        self.assertEqual(row["lrc_lyrics"], "[00:02.00]Sidecar")
+        self.assertEqual(row["dirty_lrc_lyrics"], "[00:01.00]Draft")
+
+    def test_unreadable_audio_keeps_the_track_and_is_retried(self):
+        update_track_synced_lyrics(self.db, self.track_id, "[00:01.00]Saved", "Saved")
+        self.touch_audio()
+        with patch("ui.workers.library_scanner.read_audio_metadata_for_scan", side_effect=OSError("locked")):
+            self.scan()
+        self.assertEqual(self.row()["lrc_lyrics"], "[00:01.00]Saved")
+        with patch(
+            "ui.workers.library_scanner.read_audio_metadata_for_scan", side_effect=OSError("locked")
+        ) as read:
+            self.scan()
+        read.assert_called()

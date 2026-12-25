@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import re
 import sqlite3
+from dataclasses import replace
 
 from core.models import FsTrack
 from core.utils import prepare_input
@@ -223,6 +224,10 @@ def add_track(db: sqlite3.Connection, track: FsTrack, *, commit: bool = True) ->
         db.commit()
 
 
+# Lyrics from these sources live in files (or may have), so files decide.
+_FILE_LYRICS_SOURCES = {None, "embedded", "sidecar", "unknown"}
+
+
 class TrackBatchInserter:
     def __init__(self, db: sqlite3.Connection):
         self.db = db
@@ -235,44 +240,43 @@ class TrackBatchInserter:
             for row in db.execute("SELECT id, name_lower, album_artist_name_lower FROM albums").fetchall()
         }
 
+    def _track_values(self, track: FsTrack) -> tuple[object, ...]:
+        artist_key = prepare_input(track.artist)
+        artist_id = self.artist_cache.get(artist_key)
+        if artist_id is None:
+            artist_id = add_artist(self.db, track.artist, commit=False)
+            self.artist_cache[artist_key] = artist_id
+
+        album_key = (prepare_input(track.album), prepare_input(track.album_artist))
+        album_id = self.album_cache.get(album_key)
+        if album_id is None:
+            album_id = add_album(self.db, track.album, track.album_artist, commit=False)
+            self.album_cache[album_key] = album_id
+
+        is_instrumental = track.instrumental or bool(
+            track.lrc_lyrics and re.search(r"\[au:\s*instrumental\]", track.lrc_lyrics)
+        )
+        return (
+            track.file_path,
+            track.file_name,
+            track.title,
+            prepare_input(track.title),
+            album_id,
+            artist_id,
+            track.duration,
+            track.track_number,
+            track.txt_lyrics,
+            track.lrc_lyrics,
+            is_instrumental,
+            track.modified_time,
+            track.file_size,
+            track.isrc,
+            normalize_lyrics_source(track.txt_lyrics_source),
+            normalize_lyrics_source(track.lrc_lyrics_source),
+        )
+
     def add_tracks(self, tracks: list[FsTrack]) -> None:
-        rows: list[tuple[object, ...]] = []
-        for track in tracks:
-            artist_key = prepare_input(track.artist)
-            artist_id = self.artist_cache.get(artist_key)
-            if artist_id is None:
-                artist_id = add_artist(self.db, track.artist, commit=False)
-                self.artist_cache[artist_key] = artist_id
-
-            album_key = (prepare_input(track.album), prepare_input(track.album_artist))
-            album_id = self.album_cache.get(album_key)
-            if album_id is None:
-                album_id = add_album(self.db, track.album, track.album_artist, commit=False)
-                self.album_cache[album_key] = album_id
-
-            is_instrumental = track.instrumental or bool(
-                track.lrc_lyrics and re.search(r"\[au:\s*instrumental\]", track.lrc_lyrics)
-            )
-            rows.append(
-                (
-                    track.file_path,
-                    track.file_name,
-                    track.title,
-                    prepare_input(track.title),
-                    album_id,
-                    artist_id,
-                    track.duration,
-                    track.track_number,
-                    track.txt_lyrics,
-                    track.lrc_lyrics,
-                    is_instrumental,
-                    track.modified_time,
-                    track.file_size,
-                    track.isrc,
-                    normalize_lyrics_source(track.txt_lyrics_source),
-                    normalize_lyrics_source(track.lrc_lyrics_source),
-                )
-            )
+        rows = [self._track_values(track) for track in tracks]
         self.db.executemany(
             """
             INSERT OR IGNORE INTO tracks (
@@ -283,6 +287,56 @@ class TrackBatchInserter:
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             rows,
+        )
+
+    def replace_tracks(self, tracks: list[FsTrack]) -> None:
+        """Update rescanned files in place, keeping track ids and unsaved drafts.
+
+        Lyrics found in files win. When a file has none, lyrics that came from
+        somewhere else (typed, downloaded, marked instrumental) are kept.
+        """
+        existing: dict[str, sqlite3.Row] = {}
+        paths = [track.file_path for track in tracks]
+        for start in range(0, len(paths), 500):
+            chunk = paths[start : start + 500]
+            placeholders = ",".join("?" for _ in chunk)
+            for row in self.db.execute(
+                f"""
+                SELECT file_path, txt_lyrics, lrc_lyrics, instrumental,
+                       txt_lyrics_source, lrc_lyrics_source
+                FROM tracks WHERE file_path IN ({placeholders})
+                """,
+                chunk,
+            ):
+                existing[row[0]] = row
+
+        rows: list[tuple[object, ...]] = []
+        for track in tracks:
+            previous = existing.get(track.file_path)
+            if previous is not None and not track.txt_lyrics and not track.lrc_lyrics:
+                _path, txt, lrc, instrumental, txt_source, lrc_source = previous
+                keep_txt = bool(txt) and txt_source not in _FILE_LYRICS_SOURCES
+                keep_lrc = bool(lrc) and lrc_source not in _FILE_LYRICS_SOURCES
+                track = replace(
+                    track,
+                    txt_lyrics=txt if keep_txt else None,
+                    lrc_lyrics=lrc if keep_lrc else None,
+                    instrumental=bool(instrumental) and (keep_lrc or not lrc),
+                    txt_lyrics_source=txt_source if keep_txt else None,
+                    lrc_lyrics_source=lrc_source if keep_lrc else None,
+                )
+            rows.append(self._track_values(track))
+        self.db.executemany(
+            """
+            UPDATE tracks
+            SET file_name = ?, title = ?, title_lower = ?,
+                album_id = ?, artist_id = ?, duration = ?, track_number = ?,
+                txt_lyrics = ?, lrc_lyrics = ?, instrumental = ?,
+                modified_time = ?, file_size = ?, isrc = ?,
+                txt_lyrics_source = ?, lrc_lyrics_source = ?
+            WHERE file_path = ?
+            """,
+            [(*row[1:], row[0]) for row in rows],
         )
 
 

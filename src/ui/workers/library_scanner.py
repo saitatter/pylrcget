@@ -425,8 +425,9 @@ class LibraryScanner(QThread):
                 flush_started = time.perf_counter()
                 batch_paths = [track.file_path for track in batch]
                 with db:
-                    delete_tracks_by_paths(db, pending_replacements, commit=False)
-                    batch_inserter.add_tracks(batch)
+                    replaced = set(pending_replacements)
+                    batch_inserter.replace_tracks([track for track in batch if track.file_path in replaced])
+                    batch_inserter.add_tracks([track for track in batch if track.file_path not in replaced])
                     track_ids = get_track_ids_by_paths(db, batch_paths)
                     states = [
                         dataclasses.replace(state, track_id=track_ids.get(path, state.track_id))
@@ -450,11 +451,13 @@ class LibraryScanner(QThread):
 
             def handle_scan_result(result: _ScanTaskResult) -> None:
                 nonlocal reattached, updated
-                if result.replace_existing:
-                    pending_replacements.append(result.path)
                 t = result.track
                 if t is None:
+                    # Keep the known track when its file is locked or half-written;
+                    # its scan state is unchanged, so the next scan retries it.
                     return
+                if result.replace_existing:
+                    pending_replacements.append(result.path)
                 if result.scan_state is not None:
                     pending_scan_states[result.path] = result.scan_state
 
@@ -690,7 +693,7 @@ class LibraryScanner(QThread):
             finally:
                 executor.shutdown(wait=executor_shutdown_wait, cancel_futures=not executor_shutdown_wait)
 
-            if batch or pending_replacements:
+            if batch or pending_replacements or pending_scan_states:
                 flush_batch("")
 
             if removed_paths:
