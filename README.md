@@ -1,156 +1,92 @@
-# PyLrcGet
+<p align="center">
+  <img src="src/ui/assets/app-icon.svg" alt="PyLrcGet" width="120">
+</p>
 
-> A native desktop lyrics manager and player for local music libraries.
+<h1 align="center">PyLrcGet</h1>
 
-Browse, edit, sync, download, export, embed, and publish synced or plain lyrics
-without leaving your desktop workflow.
+<p align="center">
+  <strong>A native desktop lyrics manager and player for local music libraries.</strong><br>
+  Browse, edit, sync, download, export, embed and publish synced or plain lyrics on Windows, macOS and Linux.
+</p>
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![GitHub Release](https://img.shields.io/github/v/release/saitatter/pylrcget)](https://github.com/saitatter/pylrcget/releases)
-[![Issues](https://img.shields.io/github/issues/saitatter/pylrcget)](https://github.com/saitatter/pylrcget/issues)
-[![Python](https://img.shields.io/badge/Python-3.13.15-3776AB?logo=python&logoColor=white)](https://www.python.org/)
-[![PySide6](https://img.shields.io/badge/PySide6-Qt-41CD52?logo=qt&logoColor=white)](https://doc.qt.io/qtforpython/)
-[![SQLite](https://img.shields.io/badge/SQLite-003B57?logo=sqlite&logoColor=white)](https://www.sqlite.org/)
-[![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)](#)
+<p align="center">
+  <a href="https://github.com/saitatter/pylrcget/actions/workflows/tests.yml"><img src="https://github.com/saitatter/pylrcget/actions/workflows/tests.yml/badge.svg?branch=main" alt="Tests"></a>
+  <a href="https://github.com/saitatter/pylrcget/releases"><img src="https://img.shields.io/github/v/release/saitatter/pylrcget?label=release&color=7D1D57" alt="Latest release"></a>
+  <img src="https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-2563eb" alt="Platforms">
+  <a href="https://www.python.org/"><img src="https://img.shields.io/badge/Python-3.13.15-3776AB?logo=python&logoColor=white" alt="Python 3.13.15"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-16a34a" alt="License: MIT"></a>
+</p>
 
-## What it does
+<p align="center">
+  <a href="https://github.com/saitatter/pylrcget/releases/latest"><strong>Download Latest Release</strong></a> ·
+  <a href="CHANGELOG.md">What's New</a> ·
+  <a href="docs/README.md">Documentation</a>
+</p>
 
-- Scans local folders recursively into SQLite with incremental refresh and exclusions.
-- Browses Tracks, Albums, Artists, Album Artists, Lyrics Browser, and Lyrics Activity.
-- Edits synced (`.lrc`) and plain lyrics, with unsaved drafts and playback highlighting.
-- Downloads through an ordered provider matrix; LRCLIB is enabled by default.
-- Exports `.lrc` / `.txt` sidecars and embeds lyrics into supported formats.
-- Provides local AI Auto Sync with CUDA when available and CPU fallback.
-- Includes playback controls, themes, keyboard shortcuts, logs, and responsive layouts.
+<p align="center">
+  <img src="docs/screenshots/tracks-dark.png" alt="PyLrcGet library, synced lyrics editor and player in the Dark theme" width="100%">
+</p>
 
-Provider settings are opt-in: a disabled provider is never used as an automatic
-fallback. See [Musixmatch provider notes](docs/MULTI_PROVIDER_MUSIXMATCH.md).
-When enough lyrics already exist on the same album, language detection can
-reject a confidently mismatched provider result instead of saving it.
+---
 
-## Screenshots
+## Why PyLrcGet?
 
-Add final captures under `docs/screenshots/`. The following views are the most
-useful for the project page and release notes:
+- **Your whole library in one place** - Scan local folders and browse by track, album, artist or album artist, with search and filters for synced, plain, missing and unsaved lyrics.
+- **A real lyrics editor** - Edit synced (`.lrc`) and plain lyrics while the song plays, with validation, timing shifts and drafts kept apart from saved lyrics.
+- **Downloads you control** - Fetch lyrics for one track or many from the providers you enable, in the order you choose.
+- **Lyrics where your players need them** - Export `.lrc` / `.txt` sidecars, embed lyrics into audio files or publish them to LRCLIB.
+- **Optional local AI sync** - Turn plain lyrics into timed drafts on your own machine, with CUDA when available and CPU fallback.
+- **Your files stay yours** - Scanning never modifies audio files. The library is a local SQLite database.
 
-| File | What to capture | Why it is useful |
-|---|---|---|
-| `tracks-light.png` | Light theme, selected track, library table, and lyrics panel. | Main product view and light-theme readability. |
-| `tracks-dark.png` | The same view in the Dark theme. | Theme support and normal navigation hierarchy. |
-| `lyrics-editor.png` | Synced editor with timestamps, toolbar, and player bar. | Core editing workflow. |
-| `empty-lyrics.png` | Missing-lyrics state with provider actions visible. | First-run/download experience. |
-| `settings-providers.png` | Provider matrix with LRCLIB/Musixmatch settings. | Provider configuration and disabled-provider behavior. |
-| `settings-appearance.png` | Appearance settings with theme and page-size controls. | Customization and indexed table pagination. |
-| `responsive-narrow.png` | Narrow window with compact actions and lyrics pane. | Responsive layout and overflow actions. |
-| `clear-lyrics.png` | Clear Lyrics dialog with grouped TXT/LRC options. | Safe cleanup and embedded-lyrics controls. |
+---
 
-When the captures are ready, add the image links below this table. Keep the
-images inside the repository so the README also renders offline:
+## Inside the App
 
-```markdown
-![Tracks in the Light theme](docs/screenshots/tracks-light.png)
-![Lyrics editor](docs/screenshots/lyrics-editor.png)
-```
+### Synced lyrics editor
+Follow the current line during playback, snap or shift timestamps, add lines and check the result before saving. AI results stay as drafts until you save them.
 
-<!-- Screenshot slots:
-![Tracks in the Light theme](docs/screenshots/tracks-light.png)
-![Tracks in the Dark theme](docs/screenshots/tracks-dark.png)
-![Lyrics editor](docs/screenshots/lyrics-editor.png)
-![Missing lyrics](docs/screenshots/empty-lyrics.png)
-![Provider settings](docs/screenshots/settings-providers.png)
-![Appearance settings](docs/screenshots/settings-appearance.png)
-![Responsive layout](docs/screenshots/responsive-narrow.png)
-![Clear Lyrics dialog](docs/screenshots/clear-lyrics.png)
--->
+<p align="center">
+  <img src="docs/screenshots/lyrics-editor.png" alt="Synced lyrics editor with timestamps and the current line highlighted" width="720">
+</p>
 
-## Quick start
+### Find missing lyrics
+Tracks without lyrics are marked in the library. Download them, search manually, write your own or start an AI sync from the same panel.
 
-```powershell
-py -3.13 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python --version  # must report Python 3.13.15
-python -m pip install -e ".[dev]"
-python main.py
-```
+![A track without lyrics and the actions available for it](docs/screenshots/missing-lyrics.png)
 
-The project is pinned to Python 3.13.15 for development, AI setup, tests, and
-release builds. The app does not modify a music folder during normal scanning;
-exports and embedding are explicit user actions.
+### Choose your providers
+LRCLIB is enabled by default and Musixmatch is opt-in. Providers are tried from top to bottom, and a disabled provider is never used as a fallback. See [lyrics providers](docs/LYRICS_PROVIDERS.md).
 
-## Optional AI Auto Sync
+<p align="center">
+  <img src="docs/screenshots/settings-providers.png" alt="Download mode and lyrics provider order in Settings" width="560">
+</p>
 
-Open **Settings > AI Sync > Manage AI runtime** to install missing AI packages.
-You can also select a track and click **Sync with AI** to open setup when needed.
+### Clean up safely
+Clear plain lyrics, synced lyrics or drafts separately. Embedded lyrics and sidecar files are only removed when you ask for it.
 
-For a batch, select multiple tracks (or Ctrl+A for the current track list), then
-choose **Sync with AI** in the selection bar or **Sync selected tracks with AI**
-from the context menu. Tracks run one at a time; instrumental tracks, missing
-audio and tracks without lyrics are skipped. Results stay as unsaved drafts.
-Cancel stops the current sync and queue; drafts already completed remain available.
+<p align="center">
+  <img src="docs/screenshots/clear-lyrics.png" alt="Clear Lyrics dialog with database, embedded and external file options" width="560">
+</p>
 
-AI setup installs a tested combination of Torch 2.8.0, Torchaudio 2.8.0 and
-WhisperX 3.8.6. It also prepares the English pronunciation dictionaries in the
-application's `nltk_data` cache. Missing data or unsupported core package versions
-are reported for repair through **Manage AI runtime**.
+### Make it yours
+Pick one of 17 themes or follow the system, then adjust UI scale, font size, album art and keyboard shortcuts.
 
-CPU forces processor execution; Auto selects an available accelerator, while
-the English alignment model itself stays on the CPU where it runs faster.
-Explicit CUDA reports an error when CUDA is unavailable. Manual timing hints use
-guided alignment. The fuzzy threshold applies to fallback text matching. With
-Demucs enabled, English lyrics are aligned against the song and its separated
-vocals together; separation always runs with an accelerator and, on CPU, only
-when the first alignment looks inconsistent.
+![PyLrcGet in the Light theme](docs/screenshots/tracks-light.png)
 
-See the [local AI validation report](docs/AI_VALIDATION.md) for tested configurations
-and measured timing limits.
+---
 
-```powershell
-python -m pip install -e ".[ai]"
-```
+## Download & Install
 
-The packaged app can install the AI stack into its own runtime without a
-system Python or Git installation. On the first install, it downloads and verifies a
-pinned Python 3.13.15 bootstrap, caches it locally, and installs the AI stack
-into an isolated runtime. WhisperX supports the multilingual path;
-`lyrics-aligner` is used for English when it is available. CUDA is selected
-automatically when available, but GPU is not guaranteed to be faster for every
-backend. AI packages and models are still downloaded separately and can be
-large. The bootstrap distribution is provided by
-[python-build-standalone](https://github.com/astral-sh/python-build-standalone);
-its license files are retained with the cached runtime.
+Get the latest build from the **[Releases page](https://github.com/saitatter/pylrcget/releases/latest)**:
 
-To use a separately installed Python 3.13.15 bootstrap explicitly:
+| Platform | Available packages |
+|---|---|
+| **Windows** (`x64`) | Installer, portable `.exe` and ZIP |
+| **macOS** (`arm64`, Apple Silicon) | `.pkg` installer, portable build and `.tar.gz` |
+| **Linux** (`x64`) | `.deb` package, portable build and `.tar.gz` |
 
-```powershell
-$env:PYLRCGET_AI_BOOTSTRAP_PYTHON = "C:\Path\to\python.exe"
-```
-
-Optional Demucs adds separated-vocal evidence to English alignment and is not
-required for the base AI workflow.
-
-## Lyrics providers
-
-LRCLIB searches use the lightweight `/api/v2/search` endpoint. Search results
-show lyrics availability without downloading every result's lyrics; the selected
-record is loaded in the background through `/api/get/{id}`. Older instances
-automatically fall back to `/api/search` when v2 is unavailable. Rate limits,
-server errors and network failures do not trigger fallback; request pacing and
-`Retry-After` handling apply to both API versions.
-
-In **Settings > Lyrics > Providers > LRCLIB**, adjust **Request interval** to
-pace requests across workers (default: one second). Rate-limited lookups honor
-the server's Retry-After delay and retry automatically. Increase the interval
-if your LRCLIB instance still limits requests; zero disables the regular pause.
-
-| Provider | Default | Notes |
-|---|:---:|---|
-| LRCLIB | Yes | Download, search, and publish support. |
-| Musixmatch | No | Website transport needs no key; official API accepts a user-provided key. |
-
-Enable and order providers in `Settings -> Lyrics -> Providers`. Provider
-matching uses artist, title, album, duration, and version metadata. Full
-transport limitations are documented in
-[docs/MULTI_PROVIDER_MUSIXMATCH.md](docs/MULTI_PROVIDER_MUSIXMATCH.md).
+Windows builds are currently unsigned, so SmartScreen may show a warning. On
+first start, add your music folders and let PyLrcGet scan them.
 
 ## Supported audio formats
 
@@ -165,85 +101,77 @@ transport limitations are documented in
 Playback depends on the active backend and installed codecs. Metadata support
 can be broader than playback support for a specific format.
 
-## Important settings
+## Help
 
-| Area | Examples |
-|---|---|
-| Library | Music folders, exclusions, worker count, scan source, startup view |
-| Lyrics | Download mode, provider order, sidecars, embedding, filename pattern |
-| AI Sync | Device, language, fuzzy matching, optional Demucs candidate |
-| Appearance | Theme, UI scale, font size, album art |
-| Shortcuts | Global playback keys and lyrics-editor keys |
+- **No lyrics found:** check the enabled providers, their order and the track metadata.
+- **AI packages missing:** open **Settings > AI Sync > Manage AI runtime**. See [AI Auto Sync](docs/AI_SYNC.md).
+- **Playback issue:** check that the active backend and codecs support the file format.
+- **Anything else:** open an [issue](https://github.com/saitatter/pylrcget/issues).
 
-Download modes are `Prefer synced`, `Synced only`, and `Plain only`. Export
-and embedding format choices are configured independently from download mode.
+---
 
-## Performance and design notes
+## Documentation
 
-The scanner separates audio and sidecar state, reuses stored metadata for
-unchanged audio, and avoids unnecessary Mutagen and sidecar reads. LRCLIB
-bulk work uses batched metadata reads, bounded concurrency, duplicate lookup
-collapse, and shared rate-limit coordination.
+- [Lyrics providers](docs/LYRICS_PROVIDERS.md) and [Musixmatch notes](docs/MULTI_PROVIDER_MUSIXMATCH.md)
+- [AI Auto Sync](docs/AI_SYNC.md) and its [validation report](docs/AI_VALIDATION.md)
+- [Benchmark summary](benchmarks/RESULTS_SUMMARY.md)
+- [Full documentation index](docs/README.md)
 
-See the [benchmark summary](benchmarks/RESULTS_SUMMARY.md) for measured
-results, known trade-offs, and the TagLib decision. The benchmark harnesses
-are documented in [tools/perf/README.md](tools/perf/README.md) and
-[tools/ai_sync_bench/README.md](tools/ai_sync_bench/README.md).
+---
 
-## Development
+<details>
+<summary><strong>For Developers & Contributors</strong></summary>
 
-Run the test suite and static checks from the repository root:
+### Run from source
+
+Development, tests and release builds use Python 3.13.15.
+
+```powershell
+py -3.13 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python --version  # must report Python 3.13.15
+python -m pip install -e ".[dev]"
+python main.py
+```
+
+### Verify
 
 ```powershell
 $env:PYTHONPATH = "src"
+$env:QT_QPA_PLATFORM = "offscreen"
+python -m ruff check .
 python -m pytest
-ruff check .
 ```
 
-Useful focused commands:
+Benchmark fixtures and output are generated under `benchmarks/`. Never point a
+mutating benchmark at a real music folder; read-only source measurements must
+use `--read-only-source`. See the [scanner and LRCLIB harness](tools/perf/README.md)
+and the [AI sync harness](tools/ai_sync_bench/README.md).
 
-```powershell
-python -m pytest tests/widgets_navigation -q
-python tools/perf/benchmark_lrclib.py --tracks 250 --duplicate-every 5 --warmups 2 --runs 3
-```
-
-Performance fixtures and benchmark output are generated under `benchmarks/`;
-do not point a mutating benchmark at a real music folder. Read-only source
-measurements must use the harness `--read-only-source` option.
-
-## Building locally
+### Build locally
 
 ```powershell
 python -m pip install -r requirements.txt pyinstaller
 pyinstaller --noconfirm pylrcget.spec
+pyinstaller --noconfirm pylrcget-portable.spec  # portable single file
 ```
 
-For the portable single-file build:
+### Update the screenshots
 
 ```powershell
-pyinstaller --noconfirm pylrcget-portable.spec
+python tools/capture_screenshots.py
 ```
 
-## Releases and troubleshooting
+The tool runs the real application on a generated demo library and a temporary
+database. It never opens your own library.
 
-Releases use Conventional Commits and semantic-release. See
-[CHANGELOG.md](CHANGELOG.md) for published changes.
+See [CONTRIBUTING.md](CONTRIBUTING.md), [AGENTS.md](AGENTS.md) and the
+[release process](docs/release-notes.md).
 
-From the next release, download filenames identify the CPU target: Windows/Linux
-`x64` and macOS `arm64` (Apple Silicon). Existing release filenames stay unchanged.
-The updater selects the native target; labeled installer aliases keep updates
-working for previously installed versions. See [release packaging](docs/release-notes.md#download-architecture-names).
+</details>
 
-- **No lyrics found:** check provider enablement/order and the track metadata.
-- **AI dependencies missing:** packaged builds can install them from the AI setup
-  dialog; source builds need Python 3.13.15.
-- **Playback issue:** verify the backend and codec support for the file format.
-- **Windows SmartScreen warning:** release executables are currently unsigned.
+---
 
-## License and credits
-
-MIT © saitatter. The project is an independent desktop reimplementation
-inspired by the LRCLIB ecosystem and is not a fork of the original LRCGET
-application.
-
-Support: [Ko-fi](https://ko-fi.com/saitatter)
+PyLrcGet is an independent desktop reimplementation inspired by the LRCLIB
+ecosystem, not a fork of the original LRCGET application. Licensed under
+[MIT](LICENSE). Support the project on [Ko-fi](https://ko-fi.com/saitatter).

@@ -78,4 +78,5 @@ node_modules/
 tools/*
 !tools/release_notes.py
 !tools/release_banner.py
+!tools/capture_screenshots.py
 !tools/benchmark_ai_embedded.py

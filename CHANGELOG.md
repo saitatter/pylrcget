@@ -16,6 +16,9 @@
 ### Refactors
 - Database modules load in any order, without depending on which one is imported first.
 
+### Docs
+- The README presents the main features with real screenshots and download options, with provider and AI sync details in dedicated guides.
+
 ## v1.16.2 (2026-11-19)
 
 ### Fixes
