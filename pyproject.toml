@@ -28,12 +28,12 @@ ai = [
     "numpy==2.5.2",
 ]
 dev = [
-    "Pillow==12.3.0",
+    "Pillow==13.0.0",
     "pytest==9.2.0",
     "pytest-cov==7.1.0",
-    "ruff==0.17.3",
+    "ruff==0.17.8",
 ]
-release = ["Pillow==12.3.0"]
+release = ["Pillow==13.0.0"]
 
 [tool.semantic_release]
 version_toml = ["pyproject.toml:project.version"]
