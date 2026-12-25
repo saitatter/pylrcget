@@ -11,12 +11,13 @@ on:
   workflow_call:
   push:
     branches:
-      - "**"
+      - main
   pull_request:
 
 jobs:
-  test:
-    runs-on: windows-latest
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
 
     steps:
       - name: Checkout
@@ -27,19 +28,53 @@ jobs:
         with:
           python-version: "3.13.15"
 
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
-          pip install -e ".[dev]"
-
       - name: Run Ruff
+        # Use the version pinned for development without installing the app.
         run: |
-          ruff check .
+          python -m pip install "$(python -c "import tomllib; print(next(d for d in tomllib.load(open('pyproject.toml', 'rb'))['project']['optional-dependencies']['dev'] if d.startswith('ruff')))")"
+          python -m ruff check .
+
+  test:
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - windows-latest
+          - ubuntu-latest
+          - macos-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13.15"
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            requirements.txt
+
+      - name: Install Qt system libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends libegl1 libgl1 libpulse0 libva-drm2 libva-x11-2 libva2 libxkbcommon0
+
+      - name: Install dependencies
+        run: python -m pip install -e ".[dev]"
 
       - name: Run test suite
         env:
           PYTHONPATH: src
           QT_QPA_PLATFORM: offscreen
+        run: python -m pytest -q --cov=src --cov-branch --cov-report=
+
+      - name: Report total coverage
+        shell: bash
         run: |
-          python -m pytest -q --cov=src --cov-branch --cov-report=term-missing:skip-covered
+          echo "Coverage on ${{ matrix.os }}: $(python -m coverage report --format=total)%" | tee -a "$GITHUB_STEP_SUMMARY"
