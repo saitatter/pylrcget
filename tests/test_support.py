@@ -61,7 +61,11 @@ def make_fs_track(path: Path, *, artist: str, album: str, title: str) -> FsTrack
 def qt_app():
     if QApplication is None:
         return None
-    return QApplication.instance() or QApplication([])
+    app = QApplication.instance() or QApplication([])
+    # The app always uses Fusion; native styles have different default sizes.
+    if app.style().name().lower() != "fusion":
+        app.setStyle("Fusion")
+    return app
 
 
 def simple_app_state(db: sqlite3.Connection | None = None) -> SimpleNamespace:
