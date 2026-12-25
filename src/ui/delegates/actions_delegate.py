@@ -2,25 +2,13 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QEvent, QRect, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QCursor, QPainter, QPen
+from PySide6.QtGui import QCursor, QPainter, QPen
 from PySide6.QtWidgets import QStyle, QStyledItemDelegate, QStyleOptionViewItem
 
 from core.tracklist_models import DownloadState, TrackListRow
 from ui.icon_loader import ICON_SIZE_COMPACT, load_svg_icon
+from ui.theme_colors import theme_color
 from ui.theme_tokens import STYLE_TOKENS
-
-
-def _theme_color(key: str, fallback: str) -> QColor:
-    value = STYLE_TOKENS.get(key, fallback)
-    if value.startswith("rgba(") and value.endswith(")"):
-        parts = [part.strip() for part in value[5:-1].split(",")]
-        if len(parts) == 4:
-            color = QColor(int(parts[0]), int(parts[1]), int(parts[2]))
-            alpha = float(parts[3])
-            color.setAlphaF(alpha if alpha <= 1 else alpha / 255)
-            return color
-    color = QColor(value)
-    return color if color.isValid() else QColor(fallback)
 
 
 class ActionsDelegate(QStyledItemDelegate):
@@ -121,9 +109,9 @@ class ActionsDelegate(QStyledItemDelegate):
         if option.state & QStyle.State_Selected:
             return
         elif index.row() % 2 == 1:
-            color = _theme_color("color-table-alt", "#111827")
+            color = theme_color("color-table-alt", "#111827")
         else:
-            color = _theme_color("color-table-bg", "#0f172a")
+            color = theme_color("color-table-bg", "#0f172a")
         painter.fillRect(option.rect, color)
 
     def _draw_action_button(
@@ -142,21 +130,21 @@ class ActionsDelegate(QStyledItemDelegate):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 
         text_key = "color-text" if enabled else "color-disabled-text"
-        bg_color = _theme_color("color-bg-elevated" if hovered else "color-bg-control", "#172033")
-        border_color = _theme_color("color-accent" if hovered else "color-border", "#334155")
+        bg_color = theme_color("color-bg-elevated" if hovered else "color-bg-control", "#172033")
+        border_color = theme_color("color-accent" if hovered else "color-border", "#334155")
         has_fill = True
         if selected:
             # Keep row selection visible in the cell, but do not turn the
             # per-track actions into blue primary buttons.
-            bg_color = _theme_color("color-bg-elevated" if hovered else "color-bg-control", "#172033")
-            border_color = _theme_color("color-border-hover" if hovered else "color-border", "#334155")
+            bg_color = theme_color("color-bg-elevated" if hovered else "color-bg-control", "#172033")
+            border_color = theme_color("color-border-hover" if hovered else "color-border", "#334155")
             has_fill = hovered
         if not enabled:
-            bg_color = _theme_color("color-bg-pressed", "#262626")
-            border_color = _theme_color("color-disabled-border", "#4b5563")
+            bg_color = theme_color("color-bg-pressed", "#262626")
+            border_color = theme_color("color-disabled-border", "#4b5563")
             if selected:
-                bg_color = _theme_color("color-bg-pressed", "#262626")
-                border_color = _theme_color("color-disabled-border", "#4b5563")
+                bg_color = theme_color("color-bg-pressed", "#262626")
+                border_color = theme_color("color-disabled-border", "#4b5563")
                 has_fill = True
 
         painter.setBrush(bg_color if has_fill else Qt.BrushStyle.NoBrush)
@@ -169,7 +157,7 @@ class ActionsDelegate(QStyledItemDelegate):
             icon_rect.moveCenter(rect.center())
             icon.paint(painter, icon_rect, Qt.AlignmentFlag.AlignCenter)
         elif text:
-            painter.setPen(_theme_color(text_key, "#e5e7eb"))
+            painter.setPen(theme_color(text_key, "#e5e7eb"))
             painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)
         painter.restore()
 

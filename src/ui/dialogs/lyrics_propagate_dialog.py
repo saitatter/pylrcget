@@ -16,8 +16,8 @@ from PySide6.QtWidgets import (
 )
 
 from db.models import Track
-from ui.delegates.actions_delegate import _theme_color
 from ui.style_loader import load_stylesheet
+from ui.theme_colors import theme_color
 
 TRACK_ID_ROLE = Qt.ItemDataRole.UserRole
 TRACK_ROLE = Qt.ItemDataRole.UserRole + 1
@@ -63,20 +63,20 @@ class LyricsDiffButtonDelegate(QStyledItemDelegate):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 
         text_key = "color-text" if enabled else "color-disabled-text"
-        bg_color = _theme_color("color-bg-elevated" if hovered else "color-bg-control", "#172033")
-        border_color = _theme_color("color-accent" if hovered else "color-border", "#334155")
+        bg_color = theme_color("color-bg-elevated" if hovered else "color-bg-control", "#172033")
+        border_color = theme_color("color-accent" if hovered else "color-border", "#334155")
         has_fill = True
         if selected:
-            bg_color = _theme_color("color-accent", "#38bdf8")
+            bg_color = theme_color("color-accent", "#38bdf8")
             bg_color.setAlpha(110 if hovered else 80)
-            border_color = _theme_color("color-accent", "#38bdf8")
+            border_color = theme_color("color-accent", "#38bdf8")
             border_color.setAlpha(210 if hovered else 130)
             has_fill = hovered
         if not enabled:
-            bg_color = _theme_color("color-bg-pressed", "#262626")
-            border_color = _theme_color("color-disabled-border", "#4b5563")
+            bg_color = theme_color("color-bg-pressed", "#262626")
+            border_color = theme_color("color-disabled-border", "#4b5563")
             if selected:
-                bg_color = _theme_color("color-accent", "#38bdf8")
+                bg_color = theme_color("color-accent", "#38bdf8")
                 bg_color.setAlpha(24)
                 border_color.setAlpha(80)
                 has_fill = True
@@ -84,7 +84,7 @@ class LyricsDiffButtonDelegate(QStyledItemDelegate):
         painter.setBrush(bg_color if has_fill else Qt.BrushStyle.NoBrush)
         painter.setPen(QPen(border_color, 1))
         painter.drawRoundedRect(rect.adjusted(0, 0, -1, -1), 5, 5)
-        painter.setPen(_theme_color(text_key, "#e5e7eb"))
+        painter.setPen(theme_color(text_key, "#e5e7eb"))
         painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, "Diff")
         painter.restore()
 

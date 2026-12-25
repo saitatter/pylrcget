@@ -303,6 +303,7 @@ class PlayerBar(QWidget):
         self.btn_next.setFixedSize(28, 28)
 
         self._icons = {}
+        self._link_texts: tuple[str, str] | None = None
         self._refresh_theme_icons()
         self.btn_prev.setIconSize(QSize(ICON_SIZE_COMPACT, ICON_SIZE_COMPACT))
         self.btn_next.setIconSize(QSize(ICON_SIZE_COMPACT, ICON_SIZE_COMPACT))
@@ -744,12 +745,13 @@ class PlayerBar(QWidget):
             title = now_playing.title or "Unknown"
             album = getattr(now_playing, "album", None) or ""
             self.lbl_title.setText(title)
-            self.lbl_artist.setText(f'<a href="artist">{html.escape(artist)}</a>')
-            self.lbl_album.setText(f'<a href="album">{html.escape(album)}</a>' if album else "")
+            self._link_texts = (artist, album)
+            self._refresh_links()
             if self._show_album_art:
                 self.lbl_cover.setPixmap(_artwork_pixmap(title, artist, getattr(now_playing, "path", None), cover_size))
         else:
             self._current_track_id = None
+            self._link_texts = None
             self.lbl_title.setText("Nothing playing")
             self.lbl_artist.setText("Choose a track to start playback")
             self.lbl_album.setText("")
@@ -759,6 +761,15 @@ class PlayerBar(QWidget):
             self.lbl_time.setText("0:00")
             self.lbl_dur.setText("0:00")
             self._set_playing(False)
+
+    def _refresh_links(self) -> None:
+        """Render the links with the active theme; rich text keeps its old color."""
+        if self._link_texts is None:
+            return
+        artist, album = self._link_texts
+        style = f'style="color: {STYLE_TOKENS.get("color-link", "#38bdf8")}"'
+        self.lbl_artist.setText(f'<a href="artist" {style}>{html.escape(artist)}</a>')
+        self.lbl_album.setText(f'<a href="album" {style}>{html.escape(album)}</a>' if album else "")
 
     def _on_artist_link_activated(self, _link: str) -> None:
         if self._current_track_id is not None:
@@ -795,6 +806,7 @@ class PlayerBar(QWidget):
     def _apply_styles(self):
         self.setStyleSheet(load_stylesheet("player_bar.qss"))
         self._refresh_theme_icons()
+        self._refresh_links()
 
     def _refresh_theme_icons(self) -> None:
         icon_color = STYLE_TOKENS.get("color-text-soft", "#e5e7eb")

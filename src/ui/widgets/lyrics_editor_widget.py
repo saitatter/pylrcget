@@ -6,7 +6,7 @@ import logging
 from bisect import bisect_right
 
 from PySide6.QtCore import QEvent, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QKeySequence, QShortcut, QTextCursor
+from PySide6.QtGui import QKeySequence, QShortcut, QTextCursor
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -46,6 +46,7 @@ from ui.button_roles import set_button_role
 from ui.hotkeys import HOTKEY_SPECS, effective_hotkey_text, lyrics_hotkey_defaults
 from ui.spacing import SPACE_2, SPACE_3, set_layout_spacing
 from ui.style_loader import load_stylesheet
+from ui.theme_colors import theme_color
 from ui.widgets.empty_state_widget import EmptyStateWidget
 from ui.widgets.lyrics_editor_parts import FlowLayout
 from ui.widgets.lyrics_editor_parts import hotkeys as lyrics_editor_hotkeys
@@ -1052,21 +1053,20 @@ class LyricsEditorWidget(QWidget):
         self._emit_dirty_draft_changed()
 
     def _refresh_row_styles(self):
-        from ui.theme_tokens import STYLE_TOKENS
         current_row = self._current_index if self.stack.currentWidget() is self.table else -1
         selected_row = self.table.currentRow()
 
-        default_fg = QColor(STYLE_TOKENS.get("color-text", "#e5e7eb"))
-        invalid_bg = QColor(STYLE_TOKENS.get("color-error-bg", "#3f1418"))
-        invalid_fg = QColor(STYLE_TOKENS.get("color-error-text", "#fecaca"))
-        current_selected_bg = QColor(STYLE_TOKENS.get("color-selection-bg", "#0b2942"))
-        current_selected_fg = QColor(STYLE_TOKENS.get("color-selection-text", "#e0f2fe"))
-        current_bg = QColor(STYLE_TOKENS.get("color-table-row-hover", "#0f2235"))
-        current_fg = QColor(STYLE_TOKENS.get("color-accent-alt", "#bae6fd"))
-        selected_bg = QColor(STYLE_TOKENS.get("color-bg-control", "#172554"))
-        selected_fg = QColor(STYLE_TOKENS.get("color-text-strong", "#dbeafe"))
-        muted_fg = QColor(STYLE_TOKENS.get("color-text-muted", "#94a3b8"))
-        line_number_bg = QColor(STYLE_TOKENS.get("color-bg-control", "#3a3a3a"))
+        default_fg = theme_color("color-text", "#e5e7eb")
+        invalid_bg = theme_color("color-error-bg", "#3f1418")
+        invalid_fg = theme_color("color-error-text", "#fecaca")
+        current_selected_bg = theme_color("color-selection-bg", "#0b2942")
+        current_selected_fg = theme_color("color-selection-text", "#e0f2fe")
+        current_bg = theme_color("color-selection-bg", "#0f2235")
+        current_fg = theme_color("color-text-strong", "#bae6fd")
+        selected_bg = theme_color("color-bg-control", "#172554")
+        selected_fg = theme_color("color-text-strong", "#dbeafe")
+        muted_fg = theme_color("color-text-muted", "#94a3b8")
+        line_number_bg = theme_color("color-bg-control", "#3a3a3a")
 
         self.table.blockSignals(True)
         for row in range(self.table.rowCount()):

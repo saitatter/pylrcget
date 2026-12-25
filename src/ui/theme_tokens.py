@@ -19,6 +19,28 @@ def rgba(hex_color: str, alpha: float) -> str:
     return _rgba(hex_color, alpha)
 
 
+def _luminance(hex_color: str) -> float:
+    channels = [value / 255 for value in _hex_to_rgb(hex_color)]
+    linear = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in channels]
+    return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+
+def contrast_ratio(first: str, second: str) -> float:
+    lighter, darker = sorted((_luminance(first), _luminance(second)), reverse=True)
+    return (lighter + 0.05) / (darker + 0.05)
+
+
+def _readable(color: str, toward: str, backgrounds: tuple[str, ...], minimum: float = 4.5) -> str:
+    """Blend *color* toward the text color until it is readable as small text."""
+    start, end = _hex_to_rgb(color), _hex_to_rgb(toward)
+    for step in range(11):
+        mixed = [round(a + (b - a) * step / 10) for a, b in zip(start, end, strict=True)]
+        candidate = "#{:02x}{:02x}{:02x}".format(*mixed)
+        if all(contrast_ratio(candidate, background) >= minimum for background in backgrounds):
+            return candidate
+    return toward
+
+
 def _theme(
     *,
     name: str,
@@ -74,6 +96,7 @@ def _theme(
         "color-border-hover": accent,
         "color-accent": accent,
         "color-accent-alt": accent_alt,
+        "color-link": _readable(accent_alt, text_strong, (bg_app, bg_panel)),
         "color-text": text,
         "color-text-strong": text_strong,
         "color-text-muted": text_muted,

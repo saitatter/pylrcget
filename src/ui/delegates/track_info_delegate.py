@@ -50,7 +50,7 @@ class TrackInfoDelegate(QStyledItemDelegate):
             STYLE_TOKENS.get("color-text-soft", "#94a3b8")
         )
         link_color = option.palette.highlightedText().color() if is_selected else QColor(
-            STYLE_TOKENS.get("color-accent-alt", "#60a5fa")
+            STYLE_TOKENS.get("color-link", "#60a5fa")
         )
 
         title_metrics = QFontMetrics(title_font)
