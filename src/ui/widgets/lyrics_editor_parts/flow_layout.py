@@ -113,3 +113,51 @@ class FlowLayout(QLayout):
         if rows:
             y -= spacing
         return y - rect.y() + margins.bottom()
+
+
+class TitleFlowLayout(FlowLayout):
+    """Title followed by controls.
+
+    Everything shares one row while the title fits beside the controls.
+    Otherwise the title takes the first row and the controls wrap below it.
+    """
+
+    def __init__(self, parent=None, *, spacing: int = SPACE_2):
+        super().__init__(parent, spacing=spacing, justify_rows=False)
+
+    def _do_layout(self, rect: QRect, *, test_only: bool) -> int:
+        items = [item for item in self._items if item.widget() is None or not item.widget().isHidden()]
+        if not items:
+            return 0
+        spacing = self.spacing()
+        title, controls = items[0], items[1:]
+        sizes = [item.sizeHint().expandedTo(item.minimumSize()) for item in controls]
+        title_hint = title.sizeHint()
+        controls_width = sum(size.width() + spacing for size in sizes)
+
+        if title_hint.width() + controls_width <= rect.width():
+            height = max([title_hint.height(), *(size.height() for size in sizes)])
+            if not test_only:
+                title.setGeometry(QRect(rect.x(), rect.y(), rect.width() - controls_width, height))
+                x = rect.x() + rect.width() - controls_width + spacing
+                for item, size in zip(controls, sizes, strict=True):
+                    y = rect.y() + (height - size.height()) // 2
+                    item.setGeometry(QRect(x, y, size.width(), size.height()))
+                    x += size.width() + spacing
+            return height
+
+        if not test_only:
+            title.setGeometry(QRect(rect.x(), rect.y(), rect.width(), title_hint.height()))
+        x = rect.x()
+        y = rect.y() + title_hint.height() + spacing
+        row_height = 0
+        for item, size in zip(controls, sizes, strict=True):
+            if x > rect.x() and x + size.width() > rect.x() + rect.width():
+                x = rect.x()
+                y += row_height + spacing
+                row_height = 0
+            if not test_only:
+                item.setGeometry(QRect(x, y, size.width(), size.height()))
+            x += size.width() + spacing
+            row_height = max(row_height, size.height())
+        return y + row_height - rect.y()

@@ -244,7 +244,7 @@ class PlayerBar(QWidget):
         self.lbl_title.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.lbl_title.setWordWrap(False)
 
-        self.lbl_artist = QLabel("Choose a track to start playback")
+        self.lbl_artist = QLabel("Choose a track to play")
         self.lbl_artist.setObjectName("NowPlayingArtist")
         self.lbl_artist.setTextFormat(Qt.TextFormat.RichText)
         self.lbl_artist.setTextInteractionFlags(Qt.TextInteractionFlag.LinksAccessibleByMouse)
@@ -581,9 +581,15 @@ class PlayerBar(QWidget):
 
     def _position_speed_prefix(self) -> None:
         hint = self.lbl_speed_prefix.sizeHint()
-        prefix_width = 44
         value_slot_width = 50
         gap = 4
+        if self._ui_scale > 1:
+            value_slot_width = round(value_slot_width * self._ui_scale)
+            self.cmb_speed.setMinimumWidth(hint.width() + gap + value_slot_width + 8)
+        else:
+            self.cmb_speed.setMinimumWidth(0)
+        available = self.cmb_speed.width() - value_slot_width - gap - 2
+        prefix_width = max(44, min(hint.width(), available))
         group_width = prefix_width + gap + value_slot_width
         right_offset = 4
         max_x = max(0, self.cmb_speed.width() - group_width)
@@ -753,7 +759,7 @@ class PlayerBar(QWidget):
             self._current_track_id = None
             self._link_texts = None
             self.lbl_title.setText("Nothing playing")
-            self.lbl_artist.setText("Choose a track to start playback")
+            self.lbl_artist.setText("Choose a track to play")
             self.lbl_album.setText("")
             if self._show_album_art:
                 self.lbl_cover.setPixmap(_artwork_pixmap("?", None, None, cover_size))

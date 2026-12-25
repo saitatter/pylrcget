@@ -24,6 +24,7 @@ class EmptyStateWidget(QWidget):
         super().__init__(parent)
         self.setObjectName("EmptyState")
         self._content_centered = False
+        self._body_max_width = EMPTY_STATE_BODY_MIN_WIDTH
 
         layout = QVBoxLayout(self)
         set_layout_spacing(layout, margins=(SPACE_4, SPACE_3, SPACE_4, SPACE_3), spacing=SPACE_2)
@@ -172,12 +173,30 @@ class EmptyStateWidget(QWidget):
             EMPTY_STATE_BODY_MIN_WIDTH,
             min(EMPTY_STATE_BODY_MAX_WIDTH, preferred_width),
         )
-        self.body.setMaximumWidth(max_width)
+        self._body_max_width = max_width
+        self._sync_body_height()
         self.body.updateGeometry()
         self.updateGeometry()
         layout = self.layout()
         if layout is not None:
             layout.invalidate()
 
+    def _sync_body_height(self) -> None:
+        # The wrapping button row reports a one-row minimum, so a tight layout
+        # would otherwise take the missing height from the wrapped body text.
+        layout = self.layout()
+        if layout is None:
+            return
+        margins = layout.contentsMargins()
+        available = self.width() - margins.left() - margins.right()
+        width = max(EMPTY_STATE_BODY_MIN_WIDTH, min(self._body_max_width, available))
+        self.body.setFixedWidth(width)
+        self.body.setMinimumHeight(max(0, self.body.heightForWidth(width)))
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._sync_body_height()
+
     def _apply_styles(self):
         self.setStyleSheet(load_stylesheet("empty_state.qss"))
+        self._sync_body_height()

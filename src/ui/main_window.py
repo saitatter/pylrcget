@@ -111,6 +111,7 @@ logger = logging.getLogger(__name__)
 DEFAULT_WINDOW_WIDTH = 1200
 DEFAULT_WINDOW_HEIGHT = 760
 LIBRARY_NAV_BAR_HEIGHT = 44
+LYRICS_ACTIVITY_MIN_HEIGHT = 300
 
 
 class MainWindow(QMainWindow):
@@ -366,6 +367,9 @@ class MainWindow(QMainWindow):
         self._connect_lyrics_pane_toggles()
 
         self.mylrclib_tab = MyLrclibWidget(self.app_state)
+        # Hidden pages also count toward the tab height. Without a cap this one
+        # squeezes the selection toolbar in short windows.
+        self.mylrclib_tab.setMinimumHeight(LYRICS_ACTIVITY_MIN_HEIGHT)
 
         self.lrclib_browser_tab = LrclibBrowserWidget(self.app_state)
         self.lrclib_browser_tab.set_lrclib_url(

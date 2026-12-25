@@ -11,6 +11,7 @@
 - Refreshing, selecting or playing a track that has disappeared no longer raises an error.
 - Refreshing the list keeps the selected track's lyrics open, and clearing the selection first stores pending edits as a draft.
 - The current lyric line is no longer black, and links stay readable and follow the theme.
+- Editor controls, empty-state text, the letter bar and track titles are no longer cut off or overlapping in narrow windows and at other interface scales.
 
 ### Refactors
 - Database modules load in any order, without depending on which one is imported first.

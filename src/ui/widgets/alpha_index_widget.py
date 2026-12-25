@@ -17,7 +17,7 @@ Usage pattern
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QHBoxLayout,
@@ -27,6 +27,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+_ALL_BUTTON_WIDTH = 44
+_LETTER_WIDTH = 28
+_LETTER_MIN_WIDTH = 14
 _LETTERS = list("ABCDEFGHIJKLMNOPQRSTUVWXYZ") + ["#"]
 
 # Articles stripped when ``ignore_articles`` is True.
@@ -169,7 +172,29 @@ class AlphaIndexWidget(QWidget):
         """Reset to 'All' without emitting a signal."""
         self._select_letter("", emit=False)
 
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._fit_letters()
+
+    def minimumSizeHint(self) -> QSize:
+        hint = super().minimumSizeHint()
+        return QSize(self._reserved_width() + len(_LETTERS) * _LETTER_MIN_WIDTH, hint.height())
+
     # ------------------------------------------------------------ private logic
+
+    def _reserved_width(self) -> int:
+        margins = self.layout().contentsMargins()
+        reserved = margins.left() + margins.right() + _ALL_BUTTON_WIDTH
+        if not self._prev_btn.isHidden():
+            reserved += self._prev_btn.width() + self._page_label.width() + self._next_btn.width()
+        return reserved
+
+    def _fit_letters(self) -> None:
+        """Shrink the letters in a narrow pane instead of letting them overlap."""
+        width = (self.width() - self._reserved_width()) // len(_LETTERS)
+        width = max(_LETTER_MIN_WIDTH, min(_LETTER_WIDTH, width))
+        for button in self._letter_buttons.values():
+            button.setFixedWidth(width)
 
     def _select_letter(self, letter: str, *, emit: bool = True) -> None:
         if letter == self._current_letter:
@@ -212,6 +237,7 @@ class AlphaIndexWidget(QWidget):
         self._prev_btn.setVisible(visible)
         self._page_label.setVisible(visible)
         self._next_btn.setVisible(visible)
+        self._fit_letters()
 
     # --------------------------------------------------------------- styling
 
@@ -219,9 +245,9 @@ class AlphaIndexWidget(QWidget):
         btn = QPushButton(text)
         btn.setFixedHeight(28)
         if special:
-            btn.setFixedWidth(44)
+            btn.setFixedWidth(_ALL_BUTTON_WIDTH)
         else:
-            btn.setFixedWidth(28)
+            btn.setFixedWidth(_LETTER_WIDTH)
         btn.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         f = QFont()
         f.setPointSize(10)
@@ -236,7 +262,8 @@ class AlphaIndexWidget(QWidget):
             QPushButton {
                 border: none;
                 border-radius: 4px;
-                padding: 2px 2px;
+                padding: 2px 0;
+                min-height: 0;
                 color: palette(text);
                 background: transparent;
                 font-weight: bold;

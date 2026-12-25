@@ -73,6 +73,15 @@ class TrackListWidgetTests(unittest.TestCase):
             widget.set_page_size(widget._page_size + 10)
             refresh.assert_called_once()
 
+    def test_narrow_list_gives_up_duration_before_the_title(self):
+        widget = self._widget_with_tracks()
+        for width, hidden in ((520, True), (1000, False)):
+            widget.resize(width, 400)
+            widget.show()
+            self.app.processEvents()
+            self.assertEqual(widget.table.isColumnHidden(2), hidden, width)
+            self.assertGreaterEqual(widget.table.columnWidth(1), 180, width)
+
     def test_apply_route_album_refreshes_once_and_sets_scope(self):
         app_state = simple_app_state()
         widget = TrackListWidget(app_state)

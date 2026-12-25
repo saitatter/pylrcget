@@ -1,4 +1,5 @@
 from . import hotkeys
-from .flow_layout import FlowLayout
+from .elided_label import ElidedLabel
+from .flow_layout import FlowLayout, TitleFlowLayout
 
-__all__ = ["FlowLayout", "hotkeys"]
+__all__ = ["ElidedLabel", "FlowLayout", "TitleFlowLayout", "hotkeys"]

@@ -1,9 +1,14 @@
+from itertools import pairwise
 
+from PySide6.QtWidgets import QLabel, QPushButton
 
 from tests.widgets_navigation._shared import *
 from ui.player_bar import PlayerBar
 from ui.theme_colors import theme_color
 from ui.theme_tokens import STYLE_TOKENS, THEMES, contrast_ratio
+from ui.widgets.alpha_index_widget import AlphaIndexWidget
+from ui.widgets.empty_state_widget import EmptyStateWidget
+from ui.widgets.lyrics_editor_parts import TitleFlowLayout
 
 
 @unittest.skipUnless(HAS_QT, "PySide6 is required for widget tests")
@@ -31,3 +36,37 @@ class ThemeAndLayoutTests(unittest.TestCase):
             widget._apply_styles()
         self.assertIn("#123456", widget.lbl_artist.text())
         self.assertIn("#123456", widget.lbl_album.text())
+
+    def test_empty_state_body_is_not_clipped(self):
+        widget = EmptyStateWidget()
+        self.addCleanup(widget.deleteLater)
+        widget.configure(
+            icon_name="search-x.svg",
+            title="No lyrics yet",
+            body="Search LRCLIB, import a lyrics file or write the words yourself to get started with this track. " * 2,
+        )
+        for width in (320, 480, 900):
+            widget.resize(width, 600)
+            widget.show()
+            self.app.processEvents()
+            body = widget.body
+            self.assertGreaterEqual(body.height(), body.heightForWidth(body.width()), width)
+
+    def test_header_controls_wrap_below_a_title_that_does_not_fit(self):
+        host = QWidget()
+        self.addCleanup(host.deleteLater)
+        layout = TitleFlowLayout(host)
+        title, button = QLabel("A fairly long track title"), QPushButton("Clear Timestamps")
+        layout.addWidget(title)
+        layout.addWidget(button)
+        self.assertGreater(layout.heightForWidth(140), layout.heightForWidth(900))
+
+    def test_alpha_index_letters_do_not_overlap(self):
+        widget = AlphaIndexWidget()
+        self.addCleanup(widget.deleteLater)
+        widget.resize(520, widget.sizeHint().height())
+        widget.show()
+        self.app.processEvents()
+        buttons = sorted((b for b in widget.findChildren(QPushButton) if b.isVisible()), key=lambda b: b.x())
+        for left, right in pairwise(buttons):
+            self.assertLessEqual(left.geometry().right(), right.x())

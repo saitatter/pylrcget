@@ -46,6 +46,8 @@ from ui.workers.bulk_lyrics_export_worker import TrackExportScope
 TRACK_NUMBER_COLUMN_WIDTH = 56
 TRACK_DURATION_COLUMN_WIDTH = 92
 TRACK_LYRICS_COLUMN_WIDTH = 150
+TRACK_LYRICS_COLUMN_COMPACT_WIDTH = 104
+TRACK_INFO_COLUMN_MIN_WIDTH = 180
 TRACK_ACTIONS_COLUMN_WIDTH = 142
 
 
@@ -72,6 +74,7 @@ class TrackListWidget(QWidget):
     def __init__(self, app_state, *, show_bulk_context_actions: bool = True):
         super().__init__()
         self._restoring_selection = False
+        self._show_duration = True
         self.app_state = app_state
         self._show_bulk_context_actions = show_bulk_context_actions
         self._active = True
@@ -207,7 +210,7 @@ class TrackListWidget(QWidget):
 
     def set_ui_scale(self, scale: float) -> None:
         self._ui_scale = max(0.85, min(1.5, float(scale or 1.0)))
-        self.table.verticalHeader().setDefaultSectionSize(round(44 * self._ui_scale))
+        self.table.verticalHeader().setDefaultSectionSize(max(44, round(44 * self._ui_scale)))
         self._apply_column_widths()
         if hasattr(self.actions, "set_ui_scale"):
             self.actions.set_ui_scale(self._ui_scale)
@@ -227,11 +230,27 @@ class TrackListWidget(QWidget):
         if self._active:
             self.refresh()
 
+    def _fit_columns(self) -> None:
+        """Give up duration and spacing before the title becomes unreadable."""
+        scale = self._ui_scale
+        available = self.table.viewport().width() - round(
+            (TRACK_NUMBER_COLUMN_WIDTH + TRACK_ACTIONS_COLUMN_WIDTH + TRACK_INFO_COLUMN_MIN_WIDTH) * scale
+        )
+        lyrics = 0 if self.table.isColumnHidden(3) else round(TRACK_LYRICS_COLUMN_WIDTH * scale)
+        duration = round(TRACK_DURATION_COLUMN_WIDTH * scale) if self._show_duration else 0
+        if lyrics and available < lyrics + duration:
+            lyrics = round(TRACK_LYRICS_COLUMN_COMPACT_WIDTH * scale)
+        if lyrics:
+            self.table.setColumnWidth(3, lyrics)
+        self.table.setColumnHidden(2, not duration or available < lyrics + duration)
+
     def set_show_duration_column(self, show: bool) -> None:
-        self.table.setColumnHidden(2, not bool(show))
+        self._show_duration = bool(show)
+        self._fit_columns()
 
     def set_show_lyrics_column(self, show: bool) -> None:
         self.table.setColumnHidden(3, not bool(show))
+        self._fit_columns()
 
     def apply_current_palette(self) -> None:
         self._apply_styles()
@@ -241,8 +260,8 @@ class TrackListWidget(QWidget):
     def _apply_column_widths(self) -> None:
         self.table.setColumnWidth(0, round(TRACK_NUMBER_COLUMN_WIDTH * self._ui_scale))
         self.table.setColumnWidth(2, round(TRACK_DURATION_COLUMN_WIDTH * self._ui_scale))
-        self.table.setColumnWidth(3, round(TRACK_LYRICS_COLUMN_WIDTH * self._ui_scale))
         self.table.setColumnWidth(4, round(TRACK_ACTIONS_COLUMN_WIDTH * self._ui_scale))
+        self._fit_columns()
 
     # -------------------------
     # External API
@@ -634,6 +653,8 @@ class TrackListWidget(QWidget):
     def eventFilter(self, watched, event):
         if watched is self.table.viewport() and event.type() == QEvent.Type.Leave:
             self.actions.clear_hover(self.table)
+        if watched is self.table.viewport() and event.type() == QEvent.Type.Resize:
+            self._fit_columns()
 
         if watched is self.table.viewport() and event.type() in {
             QEvent.Type.DragEnter,

@@ -390,7 +390,7 @@ class SharedUiComponentTests(unittest.TestCase):
             margins = widget.cmb_speed.lineEdit().textMargins()
             value_width = widget.cmb_speed.lineEdit().fontMetrics().horizontalAdvance(widget.cmb_speed.lineEdit().text())
             group_left = prefix.left()
-            group_width = 44 + 4 + 50
+            group_width = prefix.width() + 4 + 50
             group_right = group_left + group_width
 
             self.assertGreaterEqual(group_left, 0)

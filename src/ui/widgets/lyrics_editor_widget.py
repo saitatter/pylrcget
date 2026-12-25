@@ -48,7 +48,7 @@ from ui.spacing import SPACE_2, SPACE_3, set_layout_spacing
 from ui.style_loader import load_stylesheet
 from ui.theme_colors import theme_color
 from ui.widgets.empty_state_widget import EmptyStateWidget
-from ui.widgets.lyrics_editor_parts import FlowLayout
+from ui.widgets.lyrics_editor_parts import ElidedLabel, FlowLayout, TitleFlowLayout
 from ui.widgets.lyrics_editor_parts import hotkeys as lyrics_editor_hotkeys
 
 TIMESTAMP_MS_ROLE = Qt.ItemDataRole.UserRole
@@ -151,13 +151,12 @@ class LyricsEditorWidget(QWidget):
         header = QVBoxLayout(self.header_widget)
         set_layout_spacing(header, margins=0, spacing=SPACE_2)
 
-        title_row = QHBoxLayout()
-        set_layout_spacing(title_row, margins=0, spacing=SPACE_2)
+        title_row = TitleFlowLayout(spacing=SPACE_2)
 
-        self.title = QLabel("Lyrics")
+        self.title = ElidedLabel("Lyrics")
         self.title.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         self.title.setObjectName("LyricsTitle")
-        title_row.addWidget(self.title, 1)
+        title_row.addWidget(self.title)
         self.validation_badge = QLabel("")
         self.validation_badge.setObjectName("LyricsValidationBadge")
         self.validation_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
