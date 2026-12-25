@@ -21,6 +21,7 @@
 
 ### CI & Build
 - Tests run on Windows, Linux and macOS, without repeating the interface tests or running twice for each pull request.
+- Automatic dependency updates skip the AI packages, which are upgraded together as a tested combination.
 
 ## v1.16.2 (2026-11-19)
 
