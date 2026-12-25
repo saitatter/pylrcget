@@ -7,6 +7,11 @@ from pathlib import Path
 from unittest.mock import patch
 
 from db.database import initialize_database
+from db.query_modules.entity_queries import (
+    get_album_artist_letter_counts,
+    get_album_artist_rows,
+    get_album_rows_by_album_artist,
+)
 from db.query_modules.track_queries import (
     update_track_dirty_lyrics,
     update_track_synced_lyrics,
@@ -77,3 +82,10 @@ class RescanPreservesTracksTests(unittest.TestCase):
         ) as read:
             self.scan()
         read.assert_called()
+
+    def test_album_artist_search_works_with_rows(self):
+        self.db.execute("UPDATE albums SET album_artist_name = 'Cobalt Harbour'")
+        self.db.commit()
+        self.assertEqual(len(get_album_artist_rows(self.db, "cobalt")), 1)
+        self.assertTrue(get_album_artist_letter_counts(self.db, "cobalt"))
+        get_album_rows_by_album_artist(self.db, 1, "cobalt")

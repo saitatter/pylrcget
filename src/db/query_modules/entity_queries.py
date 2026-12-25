@@ -318,7 +318,7 @@ def get_album_artist_rows(
     params: list[object] = []
 
     if search_query:
-        q += " AND (a.album_artist_name LIKE ? ESCAPE '\\\\' OR ar.name LIKE ? ESCAPE '\\\\')"
+        q += " AND (a.album_artist_name LIKE ? ESCAPE '\\' OR ar.name LIKE ? ESCAPE '\\')"
         like = f"%{escape_like(search_query)}%"
         params += [like, like]
 
@@ -365,7 +365,7 @@ def get_album_artist_letter_counts(db: sqlite3.Connection, search_query: str = "
     """
     params: list[object] = []
     if search_query:
-        q += " AND (a.album_artist_name LIKE ? ESCAPE '\\\\' OR ar.name LIKE ? ESCAPE '\\\\')"
+        q += " AND (a.album_artist_name LIKE ? ESCAPE '\\' OR ar.name LIKE ? ESCAPE '\\')"
         like = f"%{escape_like(search_query)}%"
         params += [like, like]
     q += " GROUP BY letter ORDER BY letter"
@@ -401,7 +401,7 @@ def get_album_rows_by_album_artist(
     params: list[object] = [album_artist_name]
 
     if search_query:
-        q += " AND (a.name LIKE ? ESCAPE '\\\\')"
+        q += " AND (a.name LIKE ? ESCAPE '\\')"
         params.append(f"%{escape_like(search_query)}%")
 
     order = "DESC" if str(sort_order).lower() == "desc" else "ASC"

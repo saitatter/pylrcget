@@ -4,6 +4,7 @@
 
 ### Fixes
 - Rescanning a changed audio or lyrics file keeps the track's unsaved draft and any lyrics stored only in the library, and a file that is temporarily unreadable no longer drops its track.
+- Searching works in the Album Artists tab.
 
 ### Refactors
 - Database modules load in any order, without depending on which one is imported first.
