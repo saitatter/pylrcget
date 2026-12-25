@@ -261,11 +261,12 @@ class UpdateServiceTests(unittest.TestCase):
             update_service.subprocess,
             "Popen",
             fake_popen,
-        ), patch.object(update_service.subprocess, "CREATE_NEW_PROCESS_GROUP", 0x200), patch.object(
+        ), patch.object(update_service.subprocess, "CREATE_NEW_PROCESS_GROUP", 0x200, create=True), patch.object(
             update_service.subprocess,
             "DETACHED_PROCESS",
             0x8,
-        ), patch.object(update_service.subprocess, "CREATE_NO_WINDOW", 0x08000000):
+            create=True,
+        ), patch.object(update_service.subprocess, "CREATE_NO_WINDOW", 0x08000000, create=True):
             update_service.launch_staged_update(script_path)
 
         _, kwargs = fake_popen.call_args
@@ -424,7 +425,7 @@ class UpdateServiceTests(unittest.TestCase):
             update_service.subprocess,
             "Popen",
             fake_popen,
-        ), patch.object(update_service.subprocess, "CREATE_NEW_CONSOLE", 0x10), patch.dict(
+        ), patch.object(update_service.subprocess, "CREATE_NEW_CONSOLE", 0x10, create=True), patch.dict(
             update_service.os.environ,
             {update_service.UPDATE_DEBUG_ENV: "1"},
             clear=False,

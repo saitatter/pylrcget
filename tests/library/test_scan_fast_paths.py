@@ -104,6 +104,7 @@ def test_discovery_primes_sidecar_cache_so_scans_do_not_probe_again(library: Pat
     paths, signatures, _ns = iter_audio_paths_with_signatures_and_audio_signatures(
         [str(library)], sidecar_lookup_cache=cache
     )
+    paths = sorted(paths)
     unprimed = [
         get_sidecar_scan_state(path, "lyrics", metadata=METADATA, sidecar_lookup_cache=SidecarLookupCache())
         for path in paths

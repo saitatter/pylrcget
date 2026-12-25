@@ -4,6 +4,7 @@ import hashlib
 import io
 import sys
 import tarfile
+from pathlib import Path
 
 import pytest
 
@@ -208,7 +209,8 @@ def test_bootstrap_runtime_is_extracted_into_stable_cache(tmp_path, monkeypatch)
     def write_archive(_artifact, archive_path, _progress):
         with tarfile.open(archive_path, "w:gz") as archive:
             payload = b"test interpreter placeholder"
-            info = tarfile.TarInfo("python/python.exe")
+            relative = python_bootstrap.bootstrap_python_path(Path("python"))
+            info = tarfile.TarInfo(relative.as_posix())
             info.size = len(payload)
             archive.addfile(info, io.BytesIO(payload))
 
@@ -217,7 +219,7 @@ def test_bootstrap_runtime_is_extracted_into_stable_cache(tmp_path, monkeypatch)
 
     executable = ensure_bootstrap_python(artifact, runtime_root)
 
-    assert executable == runtime_root / "python.exe"
+    assert executable == python_bootstrap.bootstrap_python_path(runtime_root)
     assert executable.read_bytes() == b"test interpreter placeholder"
 
 
@@ -226,8 +228,8 @@ def test_bootstrap_cache_hit_skips_download(tmp_path, monkeypatch):
 
     artifact = BootstrapRuntimeArtifact("windows-x86_64", "python.tar.gz", "0" * 64)
     runtime_root = tmp_path / artifact.platform_key
-    runtime_root.mkdir()
-    cached_python = runtime_root / "python.exe"
+    cached_python = python_bootstrap.bootstrap_python_path(runtime_root)
+    cached_python.parent.mkdir(parents=True)
     cached_python.write_bytes(b"cached")
     monkeypatch.setattr(python_bootstrap, "_supported_python", lambda _path: True)
     monkeypatch.setattr(
