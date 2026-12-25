@@ -24,6 +24,7 @@ from core.embed_lyrics import (
     VORBIS_SYNCED_KEY,
 )
 from core.models import FsTrack
+from core.text_files import read_lyrics_text
 from library.flac_reader import open_flac_tags
 from library.scan_state import TRACK_SCAN_STATE_SIGNATURE_VERSION
 
@@ -1275,12 +1276,12 @@ def _read_sidecar(
     resolved_lrc_path = sidecar_state.lrc_path if sidecar_state is not None else None
     if sidecar_state is not None and read_txt and resolved_txt_path is not None:
         try:
-            txt = Path(resolved_txt_path).read_text(encoding="utf-8", errors="replace")
+            txt = read_lyrics_text(resolved_txt_path)
         except OSError:
             fallback_to_candidate_lookup = True
     if sidecar_state is not None and read_lrc and resolved_lrc_path is not None:
         try:
-            lrc = Path(resolved_lrc_path).read_text(encoding="utf-8", errors="replace")
+            lrc = read_lyrics_text(resolved_lrc_path)
         except OSError:
             fallback_to_candidate_lookup = True
 
@@ -1306,7 +1307,7 @@ def _read_sidecar(
             )
             if txt is None and resolved_txt_path is not None:
                 try:
-                    txt = Path(resolved_txt_path).read_text(encoding="utf-8", errors="replace")
+                    txt = read_lyrics_text(resolved_txt_path)
                 except OSError:
                     txt = None
 
@@ -1318,7 +1319,7 @@ def _read_sidecar(
             )
             if lrc is None and resolved_lrc_path is not None:
                 try:
-                    lrc = Path(resolved_lrc_path).read_text(encoding="utf-8", errors="replace")
+                    lrc = read_lyrics_text(resolved_lrc_path)
                 except OSError:
                     lrc = None
 

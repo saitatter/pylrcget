@@ -1,3 +1,4 @@
+import locale
 import os
 import sqlite3
 import tempfile
@@ -9,6 +10,7 @@ from unittest.mock import patch
 from mutagen.id3 import TALB, TIT2
 from mutagen.wave import WAVE
 
+from core.text_files import read_lyrics_text
 from db.database import initialize_database
 from db.query_modules.entity_queries import (
     get_album_artist_letter_counts,
@@ -102,3 +104,12 @@ class RescanPreservesTracksTests(unittest.TestCase):
         audio.save()
         track = refresh_track_from_file(self.db, self.track_id)
         self.assertEqual((track.title, track.album_name), ("Real Title", "Real Album"))
+
+    def test_lyrics_files_in_common_windows_encodings(self):
+        path = self.music / "text.lrc"
+        for encoding in ("utf-8", "utf-8-sig", "utf-16"):
+            path.write_bytes("[00:01.00]Căutare\r\n".encode(encoding))
+            self.assertEqual(read_lyrics_text(path), "[00:01.00]Căutare\n", encoding)
+        path.write_bytes("Căutare".encode("cp1250"))
+        with patch.object(locale, "getencoding", return_value="cp1250"):
+            self.assertEqual(read_lyrics_text(path), "Căutare")

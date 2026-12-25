@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 )
 
 from core.request_pacing import lrclib_request_pacer
+from core.text_files import read_lyrics_text
 from core.tracklist_models import LyricsState
 from core.utils import parse_lrc
 from db.queries import (
@@ -991,8 +992,7 @@ class MainWindow(QMainWindow):
             return
 
         try:
-            with open(file_path, "r", encoding="utf-8-sig", errors="replace") as handle:
-                text = handle.read().strip()
+            text = read_lyrics_text(file_path).strip()
         except OSError as exc:
             log_and_notify(
                 self.app_state,
