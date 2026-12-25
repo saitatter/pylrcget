@@ -41,7 +41,7 @@ from ui.widgets.track_list_widget import TrackListWidget
 
 
 class AlbumListWidget(QWidget):
-    previewTrack = Signal(int)
+    previewTrack = Signal(object)  # track_id or None
     playTrack = Signal(int)
     refreshTrack = Signal(int)
     bulkRefreshRequested = Signal(list)

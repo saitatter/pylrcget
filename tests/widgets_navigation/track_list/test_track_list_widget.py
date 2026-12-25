@@ -44,6 +44,19 @@ class TrackListWidgetTests(unittest.TestCase):
         self.assertEqual(widget.model.rowCount(), 3)
         return widget
 
+    def test_restoring_a_selection_does_not_report_it_as_a_preview(self):
+        widget = self._widget_with_tracks()
+        previews = []
+        widget.previewTrack.connect(previews.append)
+        track_id = widget.model.track_id_at(1)
+        widget.restore_selection({track_id})
+        # A reload resets the model, so the restored row has no current index yet.
+        widget.model.set_rows(list(widget.model._rows))
+        previews.clear()
+        widget.restore_selection({track_id})
+        self.assertEqual(widget.selected_track_ids(), [track_id])
+        self.assertEqual(previews, [])
+
     def test_reapplying_the_search_keeps_the_opened_artist(self):
         widget = self._widget_with_tracks()
         widget.apply_route(tracks_artist((7,), label="A"))
@@ -51,6 +64,14 @@ class TrackListWidgetTests(unittest.TestCase):
         self.assertEqual(widget._artist_id, 7)
         widget.setSearchValue("song")
         self.assertIsNone(widget._artist_id)
+
+    def test_unchanged_page_size_keeps_page_and_selection(self):
+        widget = self._widget_with_tracks()
+        with patch.object(widget, "refresh") as refresh:
+            widget.set_page_size(widget._page_size)
+            refresh.assert_not_called()
+            widget.set_page_size(widget._page_size + 10)
+            refresh.assert_called_once()
 
     def test_apply_route_album_refreshes_once_and_sets_scope(self):
         app_state = simple_app_state()

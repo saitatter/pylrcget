@@ -9,6 +9,7 @@
 - Opening an artist or album from the player shows only its tracks instead of the whole library.
 - Lyrics files saved as UTF-16, UTF-8 with a byte order mark or the system code page are read correctly.
 - Refreshing, selecting or playing a track that has disappeared no longer raises an error.
+- Refreshing the list keeps the selected track's lyrics open, and clearing the selection first stores pending edits as a draft.
 
 ### Refactors
 - Database modules load in any order, without depending on which one is imported first.

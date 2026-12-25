@@ -1315,12 +1315,12 @@ class MainWindow(QMainWindow):
         self._set_track_lyrics_views(track)
 
     def _preview_track(self, track_id: int | None) -> None:
-        if track_id is None:
-            self._clear_selected_track_views()
-            return
         if self._dirty_lyrics_timer.isActive():
             self._dirty_lyrics_timer.stop()
             self._flush_dirty_lyrics()
+        if track_id is None:
+            self._clear_selected_track_views()
+            return
         try:
             track = get_track_by_id(self.app_state.db, int(track_id))
         except (sqlite3.Error, KeyError, ValueError):

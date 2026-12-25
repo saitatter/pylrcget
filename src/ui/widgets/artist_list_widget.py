@@ -32,7 +32,7 @@ from ui.widgets.table_pagination import TablePaginationBar
 
 
 class ArtistListWidget(QWidget):
-    previewTrack = Signal(int)
+    previewTrack = Signal(object)  # track_id or None
     playTrack = Signal(int)
     refreshTrack = Signal(int)
     bulkRefreshRequested = Signal(list)

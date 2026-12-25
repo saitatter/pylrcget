@@ -50,7 +50,7 @@ TRACK_ACTIONS_COLUMN_WIDTH = 142
 
 
 class TrackListWidget(QWidget):
-    previewTrack = Signal(int)    # track_id
+    previewTrack = Signal(object)  # track_id or None
     playTrack = Signal(int)       # track_id
     refreshTrack = Signal(int)    # track_id
     bulkRefreshRequested = Signal(list)  # track_ids
@@ -71,6 +71,7 @@ class TrackListWidget(QWidget):
 
     def __init__(self, app_state, *, show_bulk_context_actions: bool = True):
         super().__init__()
+        self._restoring_selection = False
         self.app_state = app_state
         self._show_bulk_context_actions = show_bulk_context_actions
         self._active = True
@@ -212,7 +213,11 @@ class TrackListWidget(QWidget):
             self.actions.set_ui_scale(self._ui_scale)
 
     def set_page_size(self, size: int) -> None:
-        self._page_size = max(10, min(1000, int(size)))
+        size = max(10, min(1000, int(size)))
+        if size == self._page_size:
+            # Appearance changes reapply every preference; keep page and selection.
+            return
+        self._page_size = size
         self.alpha_index.set_page_size(self._page_size)
         self.alpha_index.reset()
         self._letter_prefix = None
@@ -467,6 +472,8 @@ class TrackListWidget(QWidget):
             self.playTrack.emit(int(track_id))
 
     def _on_selection_changed(self, *_args) -> None:
+        if self._restoring_selection:
+            return
         track_id = self.selected_track_id()
         if track_id is not None:
             self.previewTrack.emit(int(track_id))
@@ -799,21 +806,27 @@ class TrackListWidget(QWidget):
         if sm is None:
             return
 
-        sm.clearSelection()
-
+        # The current index is invalid after a model reset. Reporting the steps
+        # below as user selection changes would clear the open lyrics.
         first_idx = None
-        for row in range(self.model.rowCount()):
-            tid = self.model.track_id_at(row)
-            if tid is None:
-                continue
-            if int(tid) in track_ids:
-                idx = self.model.index(row, 0)
-                sm.select(idx, QItemSelectionModel.Select | QItemSelectionModel.Rows)
-                if first_idx is None:
-                    first_idx = idx
+        self._restoring_selection = True
+        try:
+            sm.clearSelection()
+            for row in range(self.model.rowCount()):
+                tid = self.model.track_id_at(row)
+                if tid is None:
+                    continue
+                if int(tid) in track_ids:
+                    idx = self.model.index(row, 0)
+                    sm.select(idx, QItemSelectionModel.Select | QItemSelectionModel.Rows)
+                    if first_idx is None:
+                        first_idx = idx
+            if first_idx is not None:
+                sm.setCurrentIndex(first_idx, QItemSelectionModel.Current | QItemSelectionModel.Rows)
+        finally:
+            self._restoring_selection = False
 
         if first_idx is not None:
-            sm.setCurrentIndex(first_idx, QItemSelectionModel.Current | QItemSelectionModel.Rows)
             self.table.scrollTo(first_idx, QTableView.ScrollHint.PositionAtCenter)
 
     def _apply_styles(self):
