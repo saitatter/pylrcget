@@ -21,7 +21,7 @@
 - The README presents the main features with real screenshots and download options, with provider and AI sync details in dedicated guides.
 
 ### CI & Build
-- Tests run on Windows, Linux and macOS, without repeating the interface tests or running twice for each pull request.
+- Tests run on Windows and Linux, without repeating the interface tests or running twice for each pull request.
 - Automatic dependency updates skip the AI packages, which are upgraded together as a tested combination.
 
 ## v1.16.2 (2026-11-19)
