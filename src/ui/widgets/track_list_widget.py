@@ -249,14 +249,17 @@ class TrackListWidget(QWidget):
             self.refresh()
 
     def setSearchValue(self, text: str):
-        self._search = text or ""
-        # Optional: typing search exits artist/album drill-down
-        self._artist_id = None
-        self._album_id = None
-        self._artist_ids = None
-        self._album_ids = None
-        self._scope_label = ""
-        self._update_scope_banner()
+        text = text or ""
+        # Navigation also reapplies the search, so only a new one may leave the
+        # artist or album being viewed.
+        if text and text != self._search:
+            self._artist_id = None
+            self._album_id = None
+            self._artist_ids = None
+            self._album_ids = None
+            self._scope_label = ""
+            self._update_scope_banner()
+        self._search = text
         if self._active:
             self.refresh()
 

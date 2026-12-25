@@ -1,5 +1,10 @@
+import tempfile
+
 from PySide6.QtWidgets import QMenu
 
+from db.database import initialize_database
+from db.query_modules.track_queries import add_tracks
+from tests.test_support import make_fs_track
 from tests.widgets_navigation._shared import *
 
 
@@ -22,6 +27,30 @@ class TrackListWidgetTests(unittest.TestCase):
         finally:
             widget.deleteLater()
             app_state.db.close()
+
+    def _widget_with_tracks(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        app_state = simple_app_state(initialize_database(tmp.name))
+        self.addCleanup(app_state.db.close)
+        add_tracks(
+            app_state.db,
+            [make_fs_track(Path(f"/music/{n}.mp3"), artist="A", album="B", title=f"Song {n}") for n in range(3)],
+        )
+        widget = TrackListWidget(app_state)
+        self.addCleanup(widget.deleteLater)
+        with patch("ui.widgets.track_list_widget.get_directories", return_value=["/music"]):
+            widget.refresh()
+        self.assertEqual(widget.model.rowCount(), 3)
+        return widget
+
+    def test_reapplying_the_search_keeps_the_opened_artist(self):
+        widget = self._widget_with_tracks()
+        widget.apply_route(tracks_artist((7,), label="A"))
+        widget.setSearchValue("")
+        self.assertEqual(widget._artist_id, 7)
+        widget.setSearchValue("song")
+        self.assertIsNone(widget._artist_id)
 
     def test_apply_route_album_refreshes_once_and_sets_scope(self):
         app_state = simple_app_state()

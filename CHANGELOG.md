@@ -6,6 +6,7 @@
 - Rescanning a changed audio or lyrics file keeps the track's unsaved draft and any lyrics stored only in the library, and a file that is temporarily unreadable no longer drops its track.
 - Refreshing an MP3, M4A or WAV track, or dropping one into the window, keeps its real title and album instead of showing the file name and "Unknown Album".
 - Searching works in the Album Artists tab.
+- Opening an artist or album from the player shows only its tracks instead of the whole library.
 - Lyrics files saved as UTF-16, UTF-8 with a byte order mark or the system code page are read correctly.
 - Refreshing, selecting or playing a track that has disappeared no longer raises an error.
 
