@@ -6,6 +6,9 @@ import wave
 from pathlib import Path
 from unittest.mock import patch
 
+from mutagen.id3 import TALB, TIT2
+from mutagen.wave import WAVE
+
 from db.database import initialize_database
 from db.query_modules.entity_queries import (
     get_album_artist_letter_counts,
@@ -13,6 +16,7 @@ from db.query_modules.entity_queries import (
     get_album_rows_by_album_artist,
 )
 from db.query_modules.track_queries import (
+    refresh_track_from_file,
     update_track_dirty_lyrics,
     update_track_synced_lyrics,
 )
@@ -89,3 +93,12 @@ class RescanPreservesTracksTests(unittest.TestCase):
         self.assertEqual(len(get_album_artist_rows(self.db, "cobalt")), 1)
         self.assertTrue(get_album_artist_letter_counts(self.db, "cobalt"))
         get_album_rows_by_album_artist(self.db, 1, "cobalt")
+
+    def test_refresh_reads_native_id3_title_and_album(self):
+        audio = WAVE(self.audio)
+        audio.add_tags()
+        audio.tags.add(TIT2(encoding=3, text="Real Title"))
+        audio.tags.add(TALB(encoding=3, text="Real Album"))
+        audio.save()
+        track = refresh_track_from_file(self.db, self.track_id)
+        self.assertEqual((track.title, track.album_name), ("Real Title", "Real Album"))

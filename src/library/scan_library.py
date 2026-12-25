@@ -1037,12 +1037,8 @@ def read_audio_metadata_from_audio(audio, path: str) -> AudioMetadata:
 
 
 def read_audio_metadata(path: str) -> tuple[object, AudioMetadata] | None:
-    audio = MutagenFile(path, easy=True)
-    if audio is None:
-        return None
-
-    metadata = read_audio_metadata_from_audio(audio, path)
-    return audio, metadata
+    # Mutagen's "easy" mode renames ID3 and MP4 keys, which hides titles and albums.
+    return read_audio_metadata_for_scan(path)
 
 
 def read_audio_metadata_for_scan(path: str) -> tuple[object, AudioMetadata] | None:

@@ -4,6 +4,7 @@
 
 ### Fixes
 - Rescanning a changed audio or lyrics file keeps the track's unsaved draft and any lyrics stored only in the library, and a file that is temporarily unreadable no longer drops its track.
+- Refreshing an MP3, M4A or WAV track, or dropping one into the window, keeps its real title and album instead of showing the file name and "Unknown Album".
 - Searching works in the Album Artists tab.
 
 ### Refactors
