@@ -1,9 +1,7 @@
 from __future__ import annotations
 
 import logging
-import os
 import sqlite3
-from dataclasses import replace
 
 from PySide6.QtWidgets import QDialog
 
@@ -22,7 +20,6 @@ from db.queries import (
 )
 from ui.dialogs.lyrics_cleanup_dialog import LyricsCleanupDialog
 from ui.services.feedback import exception_message, log_and_notify, notify_user
-from ui.services.lyrics_download_service import sync_track_outputs_with_result
 
 logger = logging.getLogger(__name__)
 
@@ -504,61 +501,3 @@ def export_current_track_sidecars(window) -> None:
             view.set_export_feedback("error", "No Track")
         return
     window._export_track_sidecars(int(track_id))
-
-
-def export_track_sidecars(window, track_id: int) -> None:
-    for view in window._all_lyrics_views():
-        view.set_export_feedback("loading", "Exporting...")
-    try:
-        track = get_track_by_id(window.app_state.db, int(track_id))
-        if not (track.lrc_lyrics or track.txt_lyrics):
-            notify_user(
-                window.app_state,
-                "No lyrics are available to export for this track.",
-                "warning",
-                show_status=window._show_status_message,
-                status_timeout_ms=3000,
-            )
-            for view in window._all_lyrics_views():
-                view.set_export_feedback("error", "No Lyrics")
-            return
-
-        config = get_config(window.app_state.db)
-        export_config = replace(config, save_lyrics_sidecars=True, try_embed_lyrics=False)
-        result = sync_track_outputs_with_result(track, export_config)
-        written_paths = list(result.sidecar_paths)
-        if not written_paths:
-            notify_user(
-                window.app_state,
-                "No lyrics files were generated for this track.",
-                "warning",
-                show_status=window._show_status_message,
-                status_timeout_ms=3000,
-            )
-            for view in window._all_lyrics_views():
-                view.set_export_feedback("error", "Nothing Exported")
-            return
-
-        output_dir = os.path.dirname(written_paths[0]) or os.path.dirname(track.file_path)
-        notify_user(
-            window.app_state,
-            "Lyrics files generated successfully.",
-            "success",
-            show_status=window._show_status_message,
-            status_timeout_ms=3000,
-        )
-        window._show_status_message(f"Lyrics files exported to {output_dir}", 3000)
-        for view in window._all_lyrics_views():
-            view.set_export_feedback("success", "Exported")
-    except (sqlite3.Error, OSError, ValueError) as exc:
-        log_and_notify(
-            window.app_state,
-            logger,
-            logging.ERROR,
-            exception_message("Failed to export lyrics files", exc),
-            "error",
-            show_status=window._show_status_message,
-            status_timeout_ms=4000,
-        )
-        for view in window._all_lyrics_views():
-            view.set_export_feedback("error", "Export Failed")

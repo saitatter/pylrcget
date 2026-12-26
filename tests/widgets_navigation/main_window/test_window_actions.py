@@ -6,7 +6,9 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
-from PySide6.QtCore import QMimeData, Qt, QUrl
+from PySide6.QtCore import QMimeData, QPoint, QPointF, Qt, QUrl
+from PySide6.QtGui import QDragEnterEvent, QDropEvent
+from PySide6.QtWidgets import QApplication
 
 from tests.test_support import make_fs_track
 
@@ -91,13 +93,27 @@ def test_dropping_audio_imports_only_unknown_files(library, tmp_path):
     new.write_bytes(b"audio")
     known = library.track(library.plain).file_path
     with patch(
-        "library.scan_library.new_fs_track_from_path",
+        "ui.main_window_parts.file_drop.new_fs_track_from_path",
         side_effect=lambda path, **_kwargs: make_fs_track(new, artist="Artist", album="Album", title="New"),
-    ) as read, patch.dict(library.window._handle_dropped_files.__func__.__globals__, new_fs_track_from_path=read):
+    ) as read:
         library.window._handle_dropped_files([known, str(new)])
 
     read.assert_called_once()
     assert library.db.execute("SELECT COUNT(*) FROM tracks").fetchone()[0] == 4
+
+
+def test_qt_delivers_drops_to_the_window(library, tmp_path):
+    lyrics = tmp_path / "words.txt"
+    lyrics.write_text("Dropped words", encoding="utf-8")
+    library.select(library.empty)
+    mime = QMimeData()
+    mime.setUrls([QUrl.fromLocalFile(str(lyrics))])
+    arguments = (Qt.DropAction.CopyAction, mime, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+    enter = QDragEnterEvent(QPoint(5, 5), *arguments)
+    QApplication.sendEvent(library.window, enter)
+    assert enter.isAccepted()
+    QApplication.sendEvent(library.window, QDropEvent(QPointF(5, 5), *arguments))
+    assert library.track(library.empty).dirty_txt_lyrics == "Dropped words"
 
 
 def test_dropping_lyrics_applies_to_the_open_track(library, tmp_path):
@@ -209,10 +225,7 @@ def test_ai_sync_uses_the_draft_and_saved_settings(library):
     library.window._flush_dirty_lyrics()
     with (
         patch("ui.workers.ai.sync_worker.AiSyncWorker") as worker,
-        patch.dict(
-            library.window._on_auto_sync_requested.__func__.__globals__,
-            ensure_ai_sync_dependencies=lambda *_args: True,
-        ),
+        patch("ui.main_window_parts.ai_sync.ensure_ai_sync_dependencies", return_value=True),
     ):
         library.window._on_auto_sync_requested()
 
@@ -230,10 +243,7 @@ def test_ai_sync_uses_the_draft_and_saved_settings(library):
 
 
 def test_ai_sync_needs_a_track_and_its_audio_file(library):
-    allow = patch.dict(
-        library.window._on_auto_sync_requested.__func__.__globals__,
-        ensure_ai_sync_dependencies=lambda *_args: True,
-    )
+    allow = patch("ui.main_window_parts.ai_sync.ensure_ai_sync_dependencies", return_value=True)
     with patch("ui.workers.ai.sync_worker.AiSyncWorker") as worker, allow:
         library.select(None)
         library.window._on_auto_sync_requested()

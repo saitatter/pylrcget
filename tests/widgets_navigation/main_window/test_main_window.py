@@ -130,7 +130,7 @@ class MainWindowInstrumentalTests(unittest.TestCase):
             patch("ui.services.ai_setup._check_ai_sync_available", return_value=(False, "Missing deps")),
             patch("ui.services.ai_setup.get_missing_ai_dependencies", return_value=["torch", "torchaudio"]),
             patch("ui.services.ai_setup.AIDependenciesDialog") as dialog_cls,
-            patch("ui.main_window.notify_user") as notify_mock,
+            patch("ui.main_window_parts.ai_sync.notify_user") as notify_mock,
         ):
             dialog_cls.return_value.exec.return_value = QDialog.DialogCode.Rejected
             MainWindow._on_auto_sync_requested(window)
@@ -332,7 +332,7 @@ class MainWindowInstrumentalTests(unittest.TestCase):
             last_library_route="",
         )
 
-        with patch("ui.main_window.get_config", return_value=config):
+        with patch("ui.main_window_parts.lyrics_files.get_config", return_value=config):
             MainWindow._export_track_ids(window, [1, 2])
 
         args, kwargs = window.lyrics_output.export_tracks.call_args
