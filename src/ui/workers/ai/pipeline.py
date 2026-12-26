@@ -221,424 +221,375 @@ def _complete_with_lyrics_aligner(worker, candidate: AlignmentCandidate) -> None
     )
 
 
+class _SyncStopped(Exception):
+    """End the run with a message for the user."""
+
+
+class _AiSyncRun:
+    """One synchronization: phonetic alignment first, WhisperX otherwise."""
+
+    def __init__(self, worker, align_optional_demucs) -> None:
+        self.worker = worker
+        self.align_optional_demucs = align_optional_demucs
+        self.legacy_full_retries = _legacy_full_retries_enabled()
+        self.plain_lines = worker.plain_lyrics.splitlines() if worker.plain_lyrics else []
+        self.lyrics_aligner_attempted = False
+
+    def stage(self, step: int, message: str) -> None:
+        self.worker._emit_stage(step, 8, message)
+
+    def check_cancelled(self) -> None:
+        if self.worker.isInterruptionRequested():
+            raise _SyncStopped("Cancelled.")
+
+    def run(self) -> None:
+        self.device = self.worker._resolve_device()
+        self.stage(1, f"Loading audio file ({Path(self.worker.audio_path).name})…")
+        self.check_cancelled()
+        self.language = self._language_from_settings_or_text()
+        self.detected_language = self.language
+        if self._complete_english_before_transcription():
+            return
+        self._load_whisperx()
+        if self._complete_english_after_audio_detection():
+            return
+
+        segments = self._transcribe_and_align(self.model, pass_label="base pass")
+        self._report_backend()
+        segments = self._rescue_uncertain_window(segments)
+        segments = self._retry_with_short_windows(segments)
+        segments = self._retry_with_relaxed_vad(segments)
+        lrc = self._build_lrc(segments)
+        self.stage(8, "Finalizing AI sync result…")
+        if not lrc.strip():
+            raise _SyncStopped("Could not generate synced lyrics — no speech detected.")
+        self.worker.completed.emit(True, "Lyrics synchronized successfully.", lrc)
+
+    # Language and the English aligner
+
+    def _language_from_settings_or_text(self) -> str | None:
+        language = _normalized_transcribe_language(self.worker._language)
+        if language is not None or not self.plain_lines:
+            return language
+        self.stage(1, "Detecting lyrics language from supplied text…")
+        language = detect_text_language(self.worker.plain_lyrics).language
+        if language is not None:
+            self.stage(1, f"Detected lyrics language: {language} (text evidence).")
+        return language
+
+    def _uses_lyrics_aligner(self, language: str | None) -> bool:
+        backend = _select_alignment_backend(language, device=self.device)
+        return backend.backend_name == "lyrics-aligner"
+
+    def _complete_with_aligner(self, **stages) -> bool:
+        self.lyrics_aligner_attempted = True
+        candidate = _try_lyrics_aligner(
+            self.worker, device=self.device, router=self.align_optional_demucs, **stages
+        )
+        if candidate is None:
+            return False
+        _complete_with_lyrics_aligner(self.worker, candidate)
+        return True
+
+    def _complete_english_before_transcription(self) -> bool:
+        if (
+            not self.plain_lines
+            or self.worker.manual_anchors
+            or self.language != "en"
+            or not self._uses_lyrics_aligner(self.language)
+        ):
+            return False
+        return self._complete_with_aligner(
+            stage=2,
+            stage_message="English selected — lyrics-aligner phonetic alignment…",
+            fallback_stage=2,
+            fallback_message="lyrics-aligner failed — loading WhisperX fallback…",
+        )
+
+    def _complete_english_after_audio_detection(self) -> bool:
+        if not self.plain_lines or self.lyrics_aligner_attempted or self.worker.manual_anchors:
+            return False
+        if self.language is None:
+            self.stage(3, f"WhisperX language detection only (device: {self.device})…")
+            try:
+                detection = self.model.transcribe(self.audio)
+                self.detected_language = _normalized_transcribe_language(detection.get("language"))
+            except (RuntimeError, TypeError, ValueError) as exc:
+                logger.warning("Language detection failed; continuing with WhisperX: %s", exc)
+        if not self._uses_lyrics_aligner(self.detected_language):
+            return False
+        if self._complete_with_aligner(
+            stage=4,
+            stage_message="English detected — lyrics-aligner phonetic alignment…",
+        ):
+            return True
+        if _lyrics_aligner_available():
+            raise _SyncStopped("English lyrics-aligner failed; WhisperX was not used as a fallback.")
+        return False
+
+    def _report_backend(self) -> None:
+        language = (self.detected_language or "unknown").lower()
+        self.stage(
+            5,
+            f"Detected language: {language}. "
+            f"Selecting English lyrics-aligner or WhisperX fallback…",
+        )
+        if self.plain_lines and language == "en" and not _lyrics_aligner_available():
+            self.stage(5, "English detected, but lyrics-aligner is not configured — using WhisperX…")
+
+    # WhisperX transcription and word alignment
+
+    def _load_whisperx(self) -> None:
+        import whisperx
+
+        self.whisperx = whisperx
+        self.compute_type = _preferred_whisper_compute_type(self.device)
+        self.stage(
+            2,
+            f"Loading WhisperX ASR ({self.worker.whisper_model}, device: {self.device}, "
+            f"compute: {self.compute_type})…",
+        )
+        self.model = self._whisperx_model()
+        self.check_cancelled()
+        _patch_whisperx_audio_loading()
+        self.audio = get_cached_audio(
+            self.worker.audio_path,
+            sample_rate=16000,
+            loader=lambda: whisperx.load_audio(self.worker.audio_path),
+        )
+        self.duration_s = float(len(self.audio)) / 16000.0 if hasattr(self.audio, "__len__") else 0.0
+
+    def _whisperx_model(self, **options):
+        return _get_cached_whisperx_model(
+            self.whisperx,
+            self.worker.whisper_model,
+            device=self.device,
+            compute_type=self.compute_type,
+            **options,
+        )
+
+    def _transcribe_and_align(
+        self,
+        model,
+        *,
+        pass_label: str,
+        fixed_window_s: float = 60.0,
+        fixed_step_s: float = 45.0,
+    ) -> list[dict]:
+        self.stage(
+            3,
+            f"WhisperX transcription ({pass_label}, language: {self.language or 'auto-detect'}, "
+            f"device: {self.device})…",
+        )
+        options = {} if self.language is None else {"language": self.language}
+        result = model.transcribe(self.audio, **options)
+        self.detected_language = self.language or _normalized_transcribe_language(result.get("language"))
+        raw_segments = [dict(segment) for segment in result.get("segments", [])]
+        chunked_segments = self._transcribe_missing_tail(model, raw_segments, fixed_window_s, fixed_step_s)
+        if chunked_segments:
+            raw_segments = chunked_segments
+
+        self.stage(
+            4,
+            f"WhisperX forced alignment ({pass_label}, language: "
+            f"{self.detected_language or 'auto'})…",
+        )
+        language = self.language or result.get("language", "en")
+        aligned_segments = self._align_words(
+            raw_segments if chunked_segments else result.get("segments", []),
+            language="en" if language == "auto" else str(language),
+            chunked=bool(chunked_segments),
+        )
+        lost_s = _last_segment_end(raw_segments) - _segment_tail_seconds(aligned_segments)
+        if lost_s >= 12.0:
+            recovered_segments = _approximate_word_timestamps_from_segments(raw_segments)
+            if recovered_segments:
+                logger.warning(
+                    "Forced alignment lost %.2fs of ASR coverage; using coarse segment word timings.",
+                    lost_s,
+                )
+                return recovered_segments
+        return aligned_segments
+
+    def _transcribe_missing_tail(self, model, raw_segments, window_s: float, step_s: float) -> list[dict]:
+        """Return fixed-window segments when they cover more than the first pass."""
+        tail = _last_segment_end(raw_segments)
+        if not self.legacy_full_retries or self.duration_s - tail < 20.0:
+            return []
+        chunked_segments = _transcribe_fixed_windows(
+            model,
+            self.audio,
+            duration_s=self.duration_s,
+            language=self.detected_language,
+            window_s=window_s,
+            step_s=step_s,
+        )
+        if len(chunked_segments) <= len(raw_segments):
+            return []
+        logger.warning(
+            "ASR coverage ended at %.2fs of %.2fs; using %d fixed-window segments.",
+            tail,
+            self.duration_s,
+            len(chunked_segments),
+        )
+        return chunked_segments
+
+    def _align_words(self, segments: list[dict], *, language: str, chunked: bool) -> list[dict]:
+        """Add word times, retrying on the CPU and keeping the segments on failure."""
+        try:
+            aligned = self._align_on(self.device, segments, language)
+            if chunked and _should_use_per_chunk_alignment(segments, aligned):
+                return self._align_on(self.device, segments, language, per_chunk=True)
+            return aligned
+        except Exception as exc:  # noqa: BLE001
+            if self.device == "cpu":
+                logger.warning("CPU alignment failed, using raw segments: %s", exc)
+                return segments
+            logger.warning("Alignment on %s failed, retrying on CPU: %s", self.device, exc)
+        try:
+            return self._align_on("cpu", segments, language, per_chunk=chunked)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("CPU alignment also failed, using raw segments: %s", exc)
+            return segments
+
+    def _align_on(self, device: str, segments, language: str, *, per_chunk: bool = False) -> list[dict]:
+        align_model, metadata = _get_cached_align_model(self.whisperx, language_code=language, device=device)
+        if per_chunk:
+            return _align_segments_per_chunks(
+                self.whisperx, segments, align_model, metadata, self.audio, device
+            )
+        aligned = self.whisperx.align(segments, align_model, metadata, self.audio, device)
+        return aligned.get("segments", [])
+
+    # Second attempts for weak passages
+
+    def _rescue_uncertain_window(self, segments: list[dict]) -> list[dict]:
+        window = _find_targeted_retry_window(segments, self.plain_lines)
+        if window is None:
+            return segments
+        logger.info(
+            "Detected repeated lyrics near an ASR gap; targeted retry window: %.2fs-%.2fs.",
+            window[0],
+            window[1],
+        )
+        if os.environ.get("PYLRCGET_AI_LOCAL_RESCUE", "0") != "1":
+            return segments
+        windows = build_rescue_windows([window], audio_duration_seconds=self.duration_s, max_windows=1)
+        self.stage(5, "Rescuing uncertain local lyric window…")
+        rescued_segments = transcribe_local_rescue(
+            self.model,
+            self.audio,
+            windows,
+            language=self.language,
+            is_cancelled=self.worker.isInterruptionRequested,
+        )
+        if not rescued_segments:
+            return segments
+        return replace_segments_in_windows(segments, rescued_segments, windows)
+
+    def _retry_with_short_windows(self, segments: list[dict]) -> list[dict]:
+        if (
+            not self.legacy_full_retries
+            or self.device == "cuda"
+            or not _should_retry_with_short_windows(segments)
+        ):
+            return segments
+        logger.info("Detected a long low-density ASR segment; retrying with short windows.")
+        return self._transcribe_and_align(
+            self.model,
+            pass_label="short-window retry",
+            fixed_window_s=30.0,
+            fixed_step_s=20.0,
+        )
+
+    def _retry_with_relaxed_vad(self, segments: list[dict]) -> list[dict]:
+        self.stage(5, "Checking speech coverage and selecting best pass…")
+        if not _should_retry_with_relaxed_vad(self.audio, segments, self.plain_lines):
+            return segments
+        configs = _relaxed_vad_retry_configs(
+            device=self.device,
+            legacy_full_retries=self.legacy_full_retries,
+        )
+        candidates: list[list[dict]] = []
+        for index, vad_options in enumerate(configs, start=1):
+            onset = f"onset {vad_options['vad_onset']:.2f}"
+            self.stage(
+                5,
+                f"Low coverage detected — running relaxed VAD retry ({index}/{len(configs)}, {onset})…",
+            )
+            model = self._whisperx_model(vad_method="pyannote", vad_options=vad_options)
+            candidates.append(self._transcribe_and_align(model, pass_label=f"relaxed VAD pass ({onset})"))
+        best = _select_best_relaxed_segments(segments, candidates, self.plain_lines, self.duration_s)
+        if best is None:
+            return segments
+        logger.info(
+            "Using relaxed VAD result (tail %.2fs -> %.2fs).",
+            _segment_tail_seconds(segments),
+            _segment_tail_seconds(best),
+        )
+        return best
+
+    # Output
+
+    def _build_lrc(self, segments: list[dict]) -> str:
+        self.stage(6, "Building synced LRC output…")
+        if not self.plain_lines:
+            self.stage(7, "No plain lyrics provided — using segment-level timestamps…")
+            return _build_lrc_from_segments(segments)
+        anchors = self.worker.manual_anchors
+        if anchors:
+            self.stage(7, f"Aligning lyric lines (using {len(anchors)} manual anchor hint(s))…")
+        else:
+            self.stage(7, "Aligning lyric lines to word timestamps…")
+        try:
+            raw = _align_lyrics_to_segments_viterbi(self.plain_lines, segments, manual_anchors=anchors)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Viterbi alignment failed, falling back to greedy: %s", exc)
+            raw = _align_lyrics_to_segments(
+                self.plain_lines,
+                segments,
+                enable_fuzzy=self.worker._enable_fuzzy,
+                fuzzy_threshold=self.worker._fuzzy_threshold,
+                fuzzy_window_words=self.worker._fuzzy_window_words,
+            )
+        return _normalize_lrc_lines(_repair_repeated_prefix_timestamp_gaps(raw))
+
+
+def _last_segment_end(segments: list[dict]) -> float:
+    return max(
+        (float(segment.get("end", 0.0)) for segment in segments if segment.get("end") is not None),
+        default=0.0,
+    )
+
+
+def _normalize_lrc_lines(raw: str) -> str:
+    """Rewrite well-formed timestamped lines and drop everything else."""
+    lines: list[str] = []
+    for line in raw.splitlines():
+        line = line.strip()
+        if not line.startswith("["):
+            continue
+        try:
+            end = line.index("]")
+            minutes, rest = line[1:end].split(":")
+            seconds, centiseconds = rest.split(".")
+            total = int(minutes) * 60 + int(seconds) + int(centiseconds) / 100.0
+        except ValueError:
+            continue
+        lines.append(f"[{_format_ts(total)}] {line[end + 1:].strip()}")
+    return "\n".join(lines)
+
+
 def run_ai_sync_pipeline(self, *, align_optional_demucs=None) -> None:
     if align_optional_demucs is None:
         align_optional_demucs = align_with_optional_demucs
-    legacy_full_retries = _legacy_full_retries_enabled()
     try:
         ok, msg = _check_ai_sync_available()
         if not ok:
-            self.completed.emit(False, msg, "")
-            return
-
-        device = self._resolve_device()
-        total_steps = 8
-        self._emit_stage(1, total_steps, f"Loading audio file ({Path(self.audio_path).name})…")
-        if self.isInterruptionRequested():
-            self.completed.emit(False, "Cancelled.", "")
-            return
-
-        plain_lines = self.plain_lyrics.splitlines() if self.plain_lyrics else []
-        lyrics_aligner_attempted = False
-        transcribe_language = _normalized_transcribe_language(self._language)
-        if plain_lines and transcribe_language is None:
-            self._emit_stage(1, total_steps, "Detecting lyrics language from supplied text…")
-        text_detection = (
-            detect_text_language(self.plain_lyrics)
-            if plain_lines and transcribe_language is None
-            else None
-        )
-        if text_detection is not None and text_detection.language is not None:
-            transcribe_language = text_detection.language
-            self._emit_stage(
-                1,
-                total_steps,
-                f"Detected lyrics language: {transcribe_language} (text evidence).",
-            )
-        if (
-            plain_lines
-            and not self.manual_anchors
-            and transcribe_language == "en"
-            and _select_alignment_backend(transcribe_language, device=device).backend_name
-            == "lyrics-aligner"
-        ):
-            lyrics_aligner_attempted = True
-            candidate = _try_lyrics_aligner(
-                self,
-                device=device,
-                stage=2,
-                stage_message="English selected — lyrics-aligner phonetic alignment…",
-                fallback_stage=2,
-                fallback_message="lyrics-aligner failed — loading WhisperX fallback…",
-                router=align_optional_demucs,
-            )
-            if candidate is not None:
-                _complete_with_lyrics_aligner(self, candidate)
-                return
-
-        import whisperx
-
-        compute_type = _preferred_whisper_compute_type(device)
-        self._emit_stage(
-            2,
-            total_steps,
-            f"Loading WhisperX ASR ({self.whisper_model}, device: {device}, "
-            f"compute: {compute_type})…",
-        )
-        model = _get_cached_whisperx_model(
-            whisperx,
-            self.whisper_model,
-            device=device,
-            compute_type=compute_type,
-        )
-        if self.isInterruptionRequested():
-            self.completed.emit(False, "Cancelled.", "")
-            return
-
-        _patch_whisperx_audio_loading()
-        audio = get_cached_audio(
-            self.audio_path,
-            sample_rate=16000,
-            loader=lambda: whisperx.load_audio(self.audio_path),
-        )
-        language_label = transcribe_language or "auto-detect"
-        detected_language = transcribe_language
-
-        def _transcribe_and_align(
-            model_obj,
-            *,
-            pass_label: str,
-            fixed_window_s: float = 60.0,
-            fixed_step_s: float = 45.0,
-        ):
-            self._emit_stage(
-                3,
-                total_steps,
-                f"WhisperX transcription ({pass_label}, language: {language_label}, "
-                f"device: {device})…",
-            )
-            if transcribe_language is None:
-                result_local = model_obj.transcribe(audio)
-            else:
-                result_local = model_obj.transcribe(audio, language=transcribe_language)
-            nonlocal detected_language
-            detected_language = transcribe_language or _normalized_transcribe_language(
-                result_local.get("language")
-            )
-
-            audio_duration = float(len(audio)) / 16000.0 if hasattr(audio, "__len__") else 0.0
-            raw_segments = [dict(segment) for segment in result_local.get("segments", [])]
-            used_chunked_segments = False
-            raw_tail = max(
-                (float(seg.get("end", 0.0)) for seg in raw_segments if seg.get("end") is not None),
-                default=0.0,
-            )
-            chunk_language = transcribe_language or _normalized_transcribe_language(
-                result_local.get("language")
-            )
-            if legacy_full_retries and audio_duration - raw_tail >= 20.0:
-                chunked_segments = _transcribe_fixed_windows(
-                    model_obj,
-                    audio,
-                    duration_s=audio_duration,
-                    language=chunk_language,
-                    window_s=fixed_window_s,
-                    step_s=fixed_step_s,
-                )
-                if len(chunked_segments) > len(raw_segments):
-                    raw_segments = chunked_segments
-                    used_chunked_segments = True
-                    result_local["segments"] = raw_segments
-                    logger.warning(
-                        "ASR coverage ended at %.2fs of %.2fs; using %d fixed-window segments.",
-                        raw_tail,
-                        audio_duration,
-                        len(raw_segments),
-                    )
-
-            self._emit_stage(
-                4,
-                total_steps,
-                f"WhisperX forced alignment ({pass_label}, language: "
-                f"{chunk_language or 'auto'})…",
-            )
-            raw_tail = max(
-                (float(seg.get("end", 0.0)) for seg in raw_segments if seg.get("end") is not None),
-                default=0.0,
-            )
-            language = transcribe_language or result_local.get("language", "en")
-            if language == "auto":
-                language = "en"
-
-            alignment_device = device
-            try:
-                align_model, metadata = _get_cached_align_model(
-                    whisperx,
-                    language_code=str(language),
-                    device=alignment_device,
-                )
-                if used_chunked_segments:
-                    globally_aligned = whisperx.align(
-                        result_local["segments"],
-                        align_model,
-                        metadata,
-                        audio,
-                        alignment_device,
-                    ).get("segments", [])
-                    if _should_use_per_chunk_alignment(raw_segments, globally_aligned):
-                        aligned = _align_segments_per_chunks(
-                            whisperx,
-                            result_local["segments"],
-                            align_model,
-                            metadata,
-                            audio,
-                            alignment_device,
-                        )
-                        result_local = {"segments": aligned}
-                    else:
-                        result_local = {"segments": globally_aligned}
-                else:
-                    result_local = whisperx.align(
-                        result_local["segments"],
-                        align_model,
-                        metadata,
-                        audio,
-                        alignment_device,
-                    )
-            except Exception as e:  # noqa: BLE001
-                if alignment_device != "cpu":
-                    logger.warning("Alignment on %s failed, retrying on CPU: %s", alignment_device, e)
-                    try:
-                        align_model, metadata = _get_cached_align_model(
-                            whisperx,
-                            language_code=str(language),
-                            device="cpu",
-                        )
-                        if used_chunked_segments:
-                            aligned = _align_segments_per_chunks(
-                                whisperx,
-                                raw_segments,
-                                align_model,
-                                metadata,
-                                audio,
-                                "cpu",
-                            )
-                            result_local = {"segments": aligned}
-                        else:
-                            result_local = whisperx.align(
-                                result_local["segments"],
-                                align_model,
-                                metadata,
-                                audio,
-                                "cpu",
-                            )
-                    except Exception as e2:  # noqa: BLE001
-                        logger.warning("CPU alignment also failed, using raw segments: %s", e2)
-                else:
-                    logger.warning("CPU alignment failed, using raw segments: %s", e)
-            aligned_segments = result_local.get("segments", [])
-            aligned_tail = _segment_tail_seconds(aligned_segments)
-            if raw_tail - aligned_tail >= 12.0:
-                recovered_segments = _approximate_word_timestamps_from_segments(raw_segments)
-                if recovered_segments:
-                    logger.warning(
-                        "Forced alignment lost %.2fs of ASR coverage; using coarse segment word timings.",
-                        raw_tail - aligned_tail,
-                    )
-                    return recovered_segments
-            return aligned_segments
-
-        if plain_lines and not lyrics_aligner_attempted and not self.manual_anchors:
-            if transcribe_language == "en":
-                detected_language = "en"
-            elif transcribe_language is None:
-                self._emit_stage(
-                    3,
-                    total_steps,
-                    f"WhisperX language detection only (device: {device})…",
-                )
-                try:
-                    detection = model.transcribe(audio)
-                    detected_language = _normalized_transcribe_language(
-                        detection.get("language")
-                    )
-                except (RuntimeError, TypeError, ValueError) as exc:
-                    logger.warning("Language detection failed; continuing with WhisperX: %s", exc)
-
-            if (
-                _select_alignment_backend(detected_language, device=device).backend_name
-                == "lyrics-aligner"
-            ):
-                lyrics_aligner_attempted = True
-                candidate = _try_lyrics_aligner(
-                    self,
-                    device=device,
-                    stage=4,
-                    stage_message="English detected — lyrics-aligner phonetic alignment…",
-                    router=align_optional_demucs,
-                )
-                if candidate is not None:
-                    _complete_with_lyrics_aligner(self, candidate)
-                    return
-                if _lyrics_aligner_available():
-                    self.completed.emit(
-                        False,
-                        "English lyrics-aligner failed; WhisperX was not used as a fallback.",
-                        "",
-                    )
-                    return
-
-        segments = _transcribe_and_align(model, pass_label="base pass")
-        selected_language = (detected_language or "unknown").lower()
-        self._emit_stage(
-            5,
-            total_steps,
-            f"Detected language: {selected_language}. "
-            f"Selecting English lyrics-aligner or WhisperX fallback…",
-        )
-        if plain_lines and selected_language == "en" and not _lyrics_aligner_available():
-            self._emit_stage(
-                5,
-                total_steps,
-                "English detected, but lyrics-aligner is not configured — using WhisperX…",
-            )
-        targeted_window = _find_targeted_retry_window(segments, plain_lines)
-        if targeted_window is not None:
-            logger.info(
-                "Detected repeated lyrics near an ASR gap; targeted retry window: %.2fs-%.2fs.",
-                targeted_window[0],
-                targeted_window[1],
-            )
-            if os.environ.get("PYLRCGET_AI_LOCAL_RESCUE", "0") == "1":
-                duration_s = float(len(audio)) / 16000.0 if hasattr(audio, "__len__") else 0.0
-                rescue_windows = build_rescue_windows(
-                    [targeted_window],
-                    audio_duration_seconds=duration_s,
-                    max_windows=1,
-                )
-                self._emit_stage(5, total_steps, "Rescuing uncertain local lyric window…")
-                rescued_segments = transcribe_local_rescue(
-                    model,
-                    audio,
-                    rescue_windows,
-                    language=transcribe_language,
-                    is_cancelled=self.isInterruptionRequested,
-                )
-                if rescued_segments:
-                    segments = replace_segments_in_windows(
-                        segments,
-                        rescued_segments,
-                        rescue_windows,
-                    )
-        if (
-            legacy_full_retries
-            and device != "cuda"
-            and _should_retry_with_short_windows(segments)
-        ):
-            logger.info(
-                "Detected a long low-density ASR segment; retrying with short windows."
-            )
-            segments = _transcribe_and_align(
-                model,
-                pass_label="short-window retry",
-                fixed_window_s=30.0,
-                fixed_step_s=20.0,
-            )
-        self._emit_stage(5, total_steps, "Checking speech coverage and selecting best pass…")
-        if _should_retry_with_relaxed_vad(audio, segments, plain_lines):
-            duration_s = float(len(audio)) / 16000.0 if hasattr(audio, "__len__") else 0.0
-            relaxed_vad_configs = _relaxed_vad_retry_configs(
-                device=device,
-                legacy_full_retries=legacy_full_retries,
-            )
-            relaxed_candidates: list[list[dict]] = []
-            for idx, vad_options in enumerate(relaxed_vad_configs, start=1):
-                self._emit_stage(
-                    5,
-                    total_steps,
-                    f"Low coverage detected — running relaxed VAD retry "
-                    f"({idx}/{len(relaxed_vad_configs)}, onset {vad_options['vad_onset']:.2f})…",
-                )
-                relaxed_model = _get_cached_whisperx_model(
-                    whisperx,
-                    self.whisper_model,
-                    device=device,
-                    compute_type=compute_type,
-                    vad_method="pyannote",
-                    vad_options=vad_options,
-                )
-                relaxed_candidates.append(
-                    _transcribe_and_align(
-                        relaxed_model,
-                        pass_label=f"relaxed VAD pass (onset {vad_options['vad_onset']:.2f})",
-                    )
-                )
-            best_relaxed = _select_best_relaxed_segments(
-                segments, relaxed_candidates, plain_lines, duration_s
-            )
-            if best_relaxed is not None:
-                logger.info(
-                    "Using relaxed VAD result (tail %.2fs -> %.2fs).",
-                    _segment_tail_seconds(segments),
-                    _segment_tail_seconds(best_relaxed),
-                )
-                segments = best_relaxed
-
-        self._emit_stage(6, total_steps, "Building synced LRC output…")
-        if plain_lines:
-            lrc_tuples = []
-            if self.manual_anchors:
-                self._emit_stage(
-                    7,
-                    total_steps,
-                    f"Aligning lyric lines (using {len(self.manual_anchors)} manual anchor hint(s))…",
-                )
-            else:
-                self._emit_stage(7, total_steps, "Aligning lyric lines to word timestamps…")
-            try:
-                raw = _align_lyrics_to_segments_viterbi(
-                    plain_lines,
-                    segments,
-                    manual_anchors=self.manual_anchors,
-                )
-            except Exception as e:  # noqa: BLE001
-                logger.warning("Viterbi alignment failed, falling back to greedy: %s", e)
-                raw = _align_lyrics_to_segments(
-                    plain_lines,
-                    segments,
-                    enable_fuzzy=self._enable_fuzzy,
-                    fuzzy_threshold=self._fuzzy_threshold,
-                    fuzzy_window_words=self._fuzzy_window_words,
-                )
-            raw = _repair_repeated_prefix_timestamp_gaps(raw)
-            for ln in raw.splitlines():
-                ln = ln.strip()
-                if not ln or not ln.startswith("["):
-                    continue
-                try:
-                    end = ln.index("]")
-                    ts = ln[1:end]
-                    mm, rest = ts.split(":")
-                    ss, cs = rest.split(".")
-                    seconds = int(mm) * 60 + int(ss) + int(cs) / 100.0
-                    text = ln[end + 1:].strip()
-                    lrc_tuples.append((seconds, text))
-                except Exception:  # noqa: BLE001, S112
-                    continue
-            lrc = "\n".join(f"[{_format_ts(s)}] {t}" for s, t in lrc_tuples)
-        else:
-            self._emit_stage(
-                7,
-                total_steps,
-                "No plain lyrics provided — using segment-level timestamps…",
-            )
-            lrc = _build_lrc_from_segments(segments)
-
-        self._emit_stage(8, total_steps, "Finalizing AI sync result…")
-        if not lrc.strip():
-            self.completed.emit(False, "Could not generate synced lyrics — no speech detected.", "")
-            return
-        self.completed.emit(True, "Lyrics synchronized successfully.", lrc)
+            raise _SyncStopped(msg)
+        _AiSyncRun(self, align_optional_demucs).run()
+    except _SyncStopped as stopped:
+        self.completed.emit(False, str(stopped), "")
     except Exception as exc:
         logger.exception("AI sync failed")
         self.completed.emit(False, f"AI sync failed: {exc}", "")

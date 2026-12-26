@@ -19,7 +19,7 @@
 - Editor controls, empty-state text, the letter bar and track titles are no longer cut off or overlapping in narrow windows and at other interface scales.
 
 ### Refactors
-- The main window and the lyrics editor are split into focused modules, without changes in behavior.
+- The main window, lyrics editor, library scanner and AI sync are split into focused modules and steps, without changes in behavior.
 - Database modules load in any order, without depending on which one is imported first.
 
 ### Docs
