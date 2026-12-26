@@ -67,13 +67,13 @@ from ui.theme_tokens import get_theme_tokens
 from ui.widgets.hotkey_hints import HotkeyHintManager
 from ui.widgets.library_navigation_tab_bar import LibraryNavigationTabBar
 from ui.widgets.lrclib_browser_widget import _BrowserPublishDialog
-from ui.widgets.lyrics_editor_widget import (
+from ui.widgets.lyrics_editor_parts.columns import (
     LINE_NUMBER_COLUMN,
     TEXT_COLUMN,
     TIME_COLUMN,
     TIMESTAMP_MS_ROLE,
-    LyricsEditorWidget,
 )
+from ui.widgets.lyrics_editor_widget import LyricsEditorWidget
 from ui.widgets.lyrics_pane_splitter import LyricsPaneSplitter
 from ui.widgets.toast import ToastManager
 
