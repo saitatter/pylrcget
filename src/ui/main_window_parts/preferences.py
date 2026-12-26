@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from dataclasses import replace
 
+import shiboken6
 from PySide6.QtCore import QByteArray, QRect, Qt
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
@@ -102,7 +103,8 @@ def _space_belongs_to_focused_control(focus_widget: QWidget | None) -> bool:
 
 def update_play_pause_shortcut(window) -> None:
     shortcut = getattr(window, "_global_shortcuts", {}).get("play_pause")
-    if shortcut is None:
+    # Focus can still change while Qt is destroying the window's children.
+    if shortcut is None or not shiboken6.isValid(shortcut):
         return
     shortcut.setEnabled(not _space_belongs_to_focused_control(QApplication.focusWidget()))
 
