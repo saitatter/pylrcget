@@ -3,7 +3,6 @@ import dataclasses
 import logging
 import os
 import sqlite3
-import threading
 import time
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
@@ -37,6 +36,7 @@ from library.scan_state import (
     TRACK_SCAN_STATE_SIGNATURE_VERSION,
     TrackScanState,
 )
+from ui.workers.scan_timings import ScanTimingStats as _ScanTimingStats
 
 logger = logging.getLogger(__name__)
 LIBRARY_SCAN_MAX_WORKERS = 4
@@ -57,61 +57,6 @@ def _scan_mode_allows_embedded(mode: str | None) -> bool:
 
 def _no_sidecars_present(state: TrackScanState) -> bool:
     return state.sidecar_txt_present is False and state.sidecar_lrc_present is False
-
-
-class _ScanTimingStats:
-    def __init__(self) -> None:
-        self.path_discovery_s = 0.0
-        self.audio_fast_path_s = 0.0
-        self.signature_check_s = 0.0
-        self.signature_lookup_s = 0.0
-        self.signature_audio_stat_s = 0.0
-        self.signature_sidecar_stat_s = 0.0
-        self.metadata_read_s = 0.0
-        self.embedded_lyrics_read_s = 0.0
-        self.sidecar_lookup_s = 0.0
-        self.db_flush_s = 0.0
-        self.path_discovery_count = 0
-        self.audio_fast_path_count = 0
-        self.audio_fast_path_hit_count = 0
-        self.signature_check_count = 0
-        self.signature_sidecar_candidate_count = 0
-        self.metadata_read_count = 0
-        self.embedded_lyrics_read_count = 0
-        self.sidecar_lookup_count = 0
-        self.db_flush_count = 0
-        self._local = threading.local()
-        self._buckets: list[dict[str, dict[str, float]]] = []
-        self._buckets_lock = threading.Lock()
-
-    def _bucket(self) -> dict[str, dict[str, float]]:
-        bucket = getattr(self._local, "bucket", None)
-        if bucket is None:
-            bucket = {"timings": {}, "counts": {}}
-            with self._buckets_lock:
-                self._buckets.append(bucket)
-            self._local.bucket = bucket
-        return bucket
-
-    def record(self, field_name: str, elapsed_s: float) -> None:
-        if elapsed_s <= 0:
-            return
-        bucket = self._bucket()
-        if field_name.endswith("_count"):
-            counts = bucket["counts"]
-            counts[field_name] = counts.get(field_name, 0.0) + int(elapsed_s)
-            return
-        timings = bucket["timings"]
-        timings[field_name] = timings.get(field_name, 0.0) + elapsed_s
-
-    def merge(self) -> None:
-        with self._buckets_lock:
-            buckets = list(self._buckets)
-        for bucket in buckets:
-            for field_name, elapsed_s in bucket["timings"].items():
-                setattr(self, field_name, getattr(self, field_name) + elapsed_s)
-            for field_name, count in bucket["counts"].items():
-                setattr(self, field_name, getattr(self, field_name) + int(count))
 
 
 @dataclass(frozen=True)
@@ -317,6 +262,365 @@ def _scan_sidecar_only_for_path(
     )
 
 
+class _ScanCancelled(Exception):
+    """The user stopped the scan."""
+
+
+class _LibraryScan:
+    """One reconciliation of the library with the files on disk.
+
+    Known files go through the cheapest check that proves them unchanged. The
+    rest are read by worker threads; only the scan thread touches the database.
+    """
+
+    def __init__(self, scanner: "LibraryScanner", db: sqlite3.Connection) -> None:
+        self.scanner = scanner
+        self.db = db
+        self.mode = scanner.scan_lyrics_source_mode
+        self.started_at = self.last_progress_emit = time.perf_counter()
+        self.timings = _ScanTimingStats()
+        self.sidecar_lookup_cache = SidecarLookupCache()
+        # Arguments shared by every sidecar and signature lookup.
+        self.lookup_options = {
+            "lyrics_file_pattern": scanner.lyrics_file_pattern,
+            "scan_lyrics_source_mode": self.mode,
+            "sidecar_lookup_cache": self.sidecar_lookup_cache,
+        }
+        self.total = self.scanned = self.unchanged = self.updated = 0
+        self.reattached = self.worker_failures = 0
+        self.batch: list = []
+        self.pending_replacements: list[str] = []
+        self.pending_scan_states: dict[str, TrackScanState] = {}
+        self.batch_inserter = TrackBatchInserter(db)
+        self.futures: dict[Future[_ScanTaskResult], None] = {}
+
+    def run(self) -> str:
+        """Scan everything and return the summary shown to the user."""
+        self.existing_index = get_library_scan_index(self.db)
+        scan_state_index = get_track_scan_state_index(self.db)
+        self.existing_track_ids = get_track_ids_by_paths(self.db, list(self.existing_index))
+        self.scan_state_by_path = {
+            path: scan_state_index[track_id]
+            for path, track_id in self.existing_track_ids.items()
+            if track_id in scan_state_index
+        }
+        self._check_cancelled()
+        paths = self._discover_paths()
+        self._check_cancelled()
+        self.total = len(paths)
+        current_path_set = set(paths)
+        removed_paths = [path for path in self.existing_index if path not in current_path_set]
+
+        # Build orphan index *before* deleting removed tracks so we can
+        # transfer lyrics to new tracks that match by metadata.
+        self.orphan_index = get_orphan_lyrics_index(self.db, removed_paths)
+
+        self._scan_paths(paths)
+        self._flush_batch("")
+        self._remove_tracks(removed_paths)
+        self._log_summary(len(removed_paths))
+
+        message = (
+            f"Library scanning complete. Updated {self.updated}, "
+            f"unchanged {self.unchanged}, removed {len(removed_paths)}."
+        )
+        if self.reattached:
+            message += f" Reattached lyrics for {self.reattached} moved file(s)."
+        return message
+
+    def _check_cancelled(self) -> None:
+        if self.scanner.isInterruptionRequested():
+            raise _ScanCancelled
+
+    def _discover_paths(self) -> list[str]:
+        started = time.perf_counter()
+        paths, self.signatures, self.audio_signatures = iter_audio_paths_with_signatures_and_audio_signatures(
+            self.scanner.directories,
+            excluded_paths=self.scanner.excluded_paths,
+            excluded_patterns=self.scanner.excluded_patterns,
+            strict_roots=True,
+            sidecar_lookup_cache=self.sidecar_lookup_cache,
+        )
+        self.timings.record("path_discovery_s", time.perf_counter() - started)
+        return paths
+
+    def _scan_paths(self, paths: list[str]) -> None:
+        max_workers = self.scanner.scan_worker_count
+        max_pending = max_workers * LIBRARY_SCAN_MAX_PENDING_MULTIPLIER
+        executor = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="library-scan")
+        cancelled = False
+        try:
+            for path in paths:
+                self._check_cancelled()
+                while len(self.futures) >= max_pending:
+                    self._check_cancelled()
+                    self._drain_completed(block=True)
+                if not self._scan_known_track(path):
+                    self._submit(executor, path)
+                self._drain_completed(block=False)
+            while self.futures:
+                self._check_cancelled()
+                self._drain_completed(block=True)
+        except _ScanCancelled:
+            cancelled = True
+            raise
+        finally:
+            executor.shutdown(wait=not cancelled, cancel_futures=cancelled)
+            if cancelled:
+                self.db.rollback()
+
+    def _submit(self, executor: ThreadPoolExecutor, path: str) -> None:
+        future = executor.submit(
+            _scan_track_for_path,
+            path,
+            replace_existing=path in self.existing_index,
+            lyrics_lookup_subdir=self.scanner.lyrics_lookup_subdir,
+            audio_signature=self.signatures.get(path),
+            audio_signature_ns=self.audio_signatures.get(path),
+            timings=self.timings,
+            **self.lookup_options,
+        )
+        self.futures[future] = None
+
+    def _drain_completed(self, *, block: bool) -> None:
+        if not self.futures:
+            return
+        done, _pending = wait(
+            self.futures,
+            timeout=None if block else 0,
+            return_when=FIRST_COMPLETED,
+        )
+        for future in done:
+            self.futures.pop(future, None)
+            self.scanned += 1
+            try:
+                result = future.result()
+            except Exception as exc:  # noqa: BLE001
+                self.worker_failures += 1
+                logger.warning("Skipping audio file during scan worker failure: %s", exc)
+                self._emit_progress("")
+                continue
+            self._store_result(result)
+
+    def _scan_known_track(self, path: str) -> bool:
+        """Settle a track without reading its audio file; False if it must be read."""
+        existing = self.existing_index.get(path)
+        if existing is None:
+            return False
+        previous_state = self.scan_state_by_path.get(path)
+        if previous_state is None:
+            return self._adopt_unchanged_track(path, existing)
+        return self._scan_with_state(path, existing[1], previous_state)
+
+    def _scan_with_state(self, path: str, metadata, previous_state: TrackScanState) -> bool:
+        audio_signature = self.audio_signatures.get(path) or get_audio_signature(path)
+        embedded_state_available = not _scan_mode_allows_embedded(self.mode) or (
+            previous_state.embedded_txt_present is not None
+            and previous_state.embedded_lrc_present is not None
+        )
+        if (
+            previous_state.signature_version != TRACK_SCAN_STATE_SIGNATURE_VERSION
+            or not embedded_state_available
+            or (previous_state.audio_mtime_ns, previous_state.audio_size) != audio_signature
+        ):
+            return False
+
+        started = time.perf_counter()
+        sidecar_state = self._sidecar_state(path, metadata)
+        self.timings.record("signature_check_s", time.perf_counter() - started)
+        if previous_state.sidecar_signature == sidecar_state.signature:
+            self.timings.record("audio_fast_path_s", 0.0000001)
+            self.timings.record("audio_fast_path_count", 1)
+            self.timings.record("audio_fast_path_hit_count", 1)
+            self._mark_unchanged(path)
+            return True
+
+        # Normalized DB entity names can render a different set
+        # of missing metadata-based candidates than the original
+        # audio tags. If neither state has a sidecar, this hash-only
+        # difference cannot change effective lyrics; update only the
+        # scan state instead of replacing the track row.
+        if _no_sidecars_present(previous_state) and (
+            not sidecar_state.txt_present and not sidecar_state.lrc_present
+        ):
+            self.pending_scan_states[path] = dataclasses.replace(
+                previous_state,
+                sidecar_signature=sidecar_state.signature,
+                sidecar_txt_present=False,
+                sidecar_lrc_present=False,
+                last_scan_at=time.time(),
+            )
+            self._mark_unchanged(path)
+            return True
+
+        file_signature = sidecar_state.file_signature
+        if file_signature is None:
+            file_signature = self._file_signature(path, metadata, timing="signature_lookup_s")
+        result = _scan_sidecar_only_for_path(
+            path,
+            replace_existing=True,
+            metadata=metadata,
+            previous_state=previous_state,
+            sidecar_state=sidecar_state,
+            legacy_signature=file_signature,
+            lyrics_lookup_subdir=self.scanner.lyrics_lookup_subdir,
+            timings=self.timings,
+            **self.lookup_options,
+        )
+        if result.track is None:
+            return False
+        self.scanned += 1
+        self._store_result(result)
+        return True
+
+    def _adopt_unchanged_track(self, path: str, existing) -> bool:
+        """Record scan state for an unchanged track stored before states existed."""
+        existing_signature, metadata, has_content = existing
+        if existing_signature != self._file_signature(path, metadata, timing="signature_check_s"):
+            return False
+        sidecar_state = self._sidecar_state(path, metadata)
+        track_id = self.existing_track_ids.get(path)
+        if track_id is not None:
+            embedded_present = False if _scan_mode_allows_embedded(self.mode) and not has_content else None
+            use_sidecar = _scan_mode_allows_sidecar(self.mode)
+            audio_mtime_ns, audio_size = self.audio_signatures.get(path, (None, None))
+            self.pending_scan_states[path] = TrackScanState(
+                track_id=track_id,
+                audio_mtime_ns=audio_mtime_ns,
+                audio_size=audio_size,
+                sidecar_signature=sidecar_state.signature,
+                embedded_txt_present=embedded_present,
+                embedded_lrc_present=embedded_present,
+                sidecar_txt_present=sidecar_state.txt_present if use_sidecar else None,
+                sidecar_lrc_present=sidecar_state.lrc_present if use_sidecar else None,
+                signature_version=TRACK_SCAN_STATE_SIGNATURE_VERSION,
+                last_scan_at=time.time(),
+            )
+        self._mark_unchanged(path)
+        return True
+
+    def _sidecar_state(self, path: str, metadata):
+        return get_sidecar_scan_state(
+            path,
+            self.scanner.lyrics_lookup_subdir,
+            metadata=metadata,
+            audio_signature=self.signatures.get(path),
+            timing_hook=self.timings.record,
+            **self.lookup_options,
+        )
+
+    def _file_signature(self, path: str, metadata, *, timing: str):
+        started = time.perf_counter()
+        signature = get_audio_file_signature(
+            path,
+            self.scanner.lyrics_lookup_subdir,
+            metadata=metadata,
+            audio_signature=self.signatures.get(path),
+            timing_hook=self.timings.record,
+            count_hook=self.timings.record,
+            **self.lookup_options,
+        )
+        self.timings.record(timing, time.perf_counter() - started)
+        return signature
+
+    def _mark_unchanged(self, path: str) -> None:
+        self.scanned += 1
+        self.unchanged += 1
+        self._emit_progress(path)
+
+    def _store_result(self, result: _ScanTaskResult) -> None:
+        track = result.track
+        # Keep the known track when its file is locked or half-written;
+        # its scan state is unchanged, so the next scan retries it.
+        if track is not None:
+            if result.replace_existing:
+                self.pending_replacements.append(result.path)
+            if result.scan_state is not None:
+                self.pending_scan_states[result.path] = result.scan_state
+            self.batch.append(self._reattach_orphan_lyrics(result.path, track))
+            self.updated += 1
+        if len(self.batch) >= LIBRARY_SCAN_BATCH_SIZE:
+            self._flush_batch(result.path)
+        else:
+            self._emit_progress(result.path)
+
+    def _reattach_orphan_lyrics(self, path: str, track):
+        if not self.orphan_index or track.txt_lyrics or track.lrc_lyrics:
+            return track
+        key = (prepare_input(track.title), prepare_input(track.artist), round(track.duration))
+        orphan = self.orphan_index.pop(key, None)
+        if orphan is None:
+            return track
+        self.reattached += 1
+        logger.info("Reattached orphan lyrics to: %s", path)
+        return dataclasses.replace(
+            track,
+            txt_lyrics=orphan[0],
+            lrc_lyrics=orphan[1],
+            instrumental=orphan[2],
+            txt_lyrics_source=orphan[3],
+            lrc_lyrics_source=orphan[4],
+        )
+
+    def _flush_batch(self, current_path: str) -> None:
+        if not self.batch and not self.pending_replacements and not self.pending_scan_states:
+            return
+        started = time.perf_counter()
+        with self.db:
+            replaced = set(self.pending_replacements)
+            self.batch_inserter.replace_tracks([track for track in self.batch if track.file_path in replaced])
+            self.batch_inserter.add_tracks([track for track in self.batch if track.file_path not in replaced])
+            track_ids = get_track_ids_by_paths(self.db, [track.file_path for track in self.batch])
+            states = [
+                dataclasses.replace(state, track_id=track_ids.get(path, state.track_id))
+                for path, state in self.pending_scan_states.items()
+                if track_ids.get(path, state.track_id)
+            ]
+            upsert_track_scan_states(self.db, states, commit=False)
+        self.timings.record("db_flush_s", time.perf_counter() - started)
+        self.batch.clear()
+        self.pending_replacements.clear()
+        self.pending_scan_states.clear()
+        self._emit_progress(current_path, force=True)
+
+    def _remove_tracks(self, removed_paths: list[str]) -> None:
+        started = time.perf_counter()
+        if removed_paths:
+            delete_tracks_by_paths(self.db, removed_paths)
+        prune_library(self.db)
+        self.timings.record("db_flush_s", time.perf_counter() - started)
+
+    def _emit_progress(self, current_path: str, *, force: bool = False) -> None:
+        now = time.perf_counter()
+        if not force:
+            if now - self.last_progress_emit < LIBRARY_SCAN_PROGRESS_INTERVAL_S:
+                return
+            self.last_progress_emit = now
+        self.scanner.progress_signal.emit(self.scanned, self.total, current_path, now - self.started_at)
+
+    def _log_summary(self, removed: int) -> None:
+        self.timings.merge()
+        self._emit_progress("", force=True)
+        total_elapsed = time.perf_counter() - self.started_at
+        logger.info(
+            "Library scan summary: %d discovered, %d scanned, %d unchanged, %d updated, %d removed, %d worker failures",
+            self.total,
+            self.scanned,
+            self.unchanged,
+            self.updated,
+            removed,
+            self.worker_failures,
+        )
+        self.timings.log_summary(scanned=self.scanned, total_elapsed=total_elapsed)
+        if not _scan_mode_allows_sidecar(self.mode) and (
+            self.timings.sidecar_lookup_s > 0 or self.timings.signature_sidecar_stat_s > 0
+        ):
+            logger.warning(
+                "Library scan recorded sidecar timing while scan mode=%s; this suggests a caller/config mismatch.",
+                self.mode,
+            )
+
+
 class LibraryScanner(QThread):
     progress_signal = Signal(int, int, str, float)     # scanned, total, current path, elapsed seconds
     finished_signal = Signal(bool, str)    # ok, message
@@ -345,10 +649,6 @@ class LibraryScanner(QThread):
 
     def run(self):
         db = None
-        started_at = time.perf_counter()
-        timings = _ScanTimingStats()
-        sidecar_lookup_cache = SidecarLookupCache()
-        last_progress_emit = started_at
         try:
             # IMPORTANT: open db connection inside this thread
             db = sqlite3.connect(self.db_path)
@@ -361,446 +661,10 @@ class LibraryScanner(QThread):
                     config_row["scan_lyrics_source_mode"] or self.scan_lyrics_source_mode or "both"
                 )
             logger.debug("Library scan lyrics source mode: %s", self.scan_lyrics_source_mode)
-
-            existing_index = get_library_scan_index(db)
-            scan_state_index = get_track_scan_state_index(db)
-            existing_track_ids = get_track_ids_by_paths(db, list(existing_index))
-            scan_state_by_path = {
-                path: scan_state_index[track_id]
-                for path, track_id in existing_track_ids.items()
-                if track_id in scan_state_index
-            }
-            if self.isInterruptionRequested():
-                self.finished_signal.emit(False, "Library scan cancelled.")
-                return
-            discovery_started = time.perf_counter()
-            paths, discovered_signatures, discovered_audio_signatures = iter_audio_paths_with_signatures_and_audio_signatures(
-                self.directories,
-                excluded_paths=self.excluded_paths,
-                excluded_patterns=self.excluded_patterns,
-                strict_roots=True,
-                sidecar_lookup_cache=sidecar_lookup_cache,
-            )
-            timings.record("path_discovery_s", time.perf_counter() - discovery_started)
-            if self.isInterruptionRequested():
-                self.finished_signal.emit(False, "Library scan cancelled.")
-                return
-            total = len(paths)
-            scanned = 0
-            unchanged = 0
-            updated = 0
-            removed = 0
-            worker_failures = 0
-
-            current_path_set = set(paths)
-            removed_paths = [path for path in existing_index if path not in current_path_set]
-            removed = len(removed_paths)
-
-            # Build orphan index *before* deleting removed tracks so we can
-            # transfer lyrics to new tracks that match by metadata.
-            orphan_index = get_orphan_lyrics_index(db, removed_paths)
-            reattached = 0
-
-            batch = []
-            pending_replacements: list[str] = []
-            pending_scan_states: dict[str, TrackScanState] = {}
-            max_workers = self.scan_worker_count
-            max_pending = max_workers * LIBRARY_SCAN_MAX_PENDING_MULTIPLIER
-            futures: dict[Future[_ScanTaskResult], None] = {}
-            executor = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="library-scan")
-            executor_shutdown_wait = True
-            batch_inserter = TrackBatchInserter(db)
-
-            def cancel_scan() -> None:
-                nonlocal executor_shutdown_wait
-                executor_shutdown_wait = False
-                executor.shutdown(wait=False, cancel_futures=True)
-                if db is not None:
-                    db.rollback()
-                self.finished_signal.emit(False, "Library scan cancelled.")
-
-            def flush_batch(current_path: str) -> None:
-                if not batch and not pending_replacements and not pending_scan_states:
-                    return
-                flush_started = time.perf_counter()
-                batch_paths = [track.file_path for track in batch]
-                with db:
-                    replaced = set(pending_replacements)
-                    batch_inserter.replace_tracks([track for track in batch if track.file_path in replaced])
-                    batch_inserter.add_tracks([track for track in batch if track.file_path not in replaced])
-                    track_ids = get_track_ids_by_paths(db, batch_paths)
-                    states = [
-                        dataclasses.replace(state, track_id=track_ids.get(path, state.track_id))
-                        for path, state in pending_scan_states.items()
-                        if track_ids.get(path, state.track_id)
-                    ]
-                    upsert_track_scan_states(db, states, commit=False)
-                timings.record("db_flush_s", time.perf_counter() - flush_started)
-                batch.clear()
-                pending_replacements.clear()
-                pending_scan_states.clear()
-                self.progress_signal.emit(scanned, total, current_path, time.perf_counter() - started_at)
-
-            def maybe_emit_progress(current_path: str) -> None:
-                nonlocal last_progress_emit
-                now = time.perf_counter()
-                if now - last_progress_emit < LIBRARY_SCAN_PROGRESS_INTERVAL_S:
-                    return
-                last_progress_emit = now
-                self.progress_signal.emit(scanned, total, current_path, now - started_at)
-
-            def handle_scan_result(result: _ScanTaskResult) -> None:
-                nonlocal reattached, updated
-                t = result.track
-                if t is None:
-                    # Keep the known track when its file is locked or half-written;
-                    # its scan state is unchanged, so the next scan retries it.
-                    return
-                if result.replace_existing:
-                    pending_replacements.append(result.path)
-                if result.scan_state is not None:
-                    pending_scan_states[result.path] = result.scan_state
-
-                if orphan_index and not t.txt_lyrics and not t.lrc_lyrics:
-                    key = (
-                        prepare_input(t.title),
-                        prepare_input(t.artist),
-                        round(t.duration),
-                    )
-                    orphan = orphan_index.pop(key, None)
-                    if orphan is not None:
-                        t = dataclasses.replace(
-                            t,
-                            txt_lyrics=orphan[0],
-                            lrc_lyrics=orphan[1],
-                            instrumental=orphan[2],
-                            txt_lyrics_source=orphan[3],
-                            lrc_lyrics_source=orphan[4],
-                        )
-                        reattached += 1
-                        logger.info("Reattached orphan lyrics to: %s", result.path)
-
-                batch.append(t)
-                updated += 1
-
-            def drain_completed(*, block: bool) -> None:
-                nonlocal scanned, worker_failures
-                if not futures:
-                    return
-                done, _pending = wait(
-                    futures,
-                    timeout=None if block else 0,
-                    return_when=FIRST_COMPLETED,
-                )
-                for future in done:
-                    futures.pop(future, None)
-                    scanned += 1
-                    try:
-                        result = future.result()
-                    except Exception as exc:  # noqa: BLE001
-                        worker_failures += 1
-                        logger.warning("Skipping audio file during scan worker failure: %s", exc)
-                        maybe_emit_progress("")
-                        continue
-                    handle_scan_result(result)
-                    if len(batch) >= LIBRARY_SCAN_BATCH_SIZE:
-                        flush_batch(result.path)
-                    else:
-                        maybe_emit_progress(result.path)
-
-            try:
-                for p in paths:
-                    if self.isInterruptionRequested():
-                        cancel_scan()
-                        return
-
-                    while len(futures) >= max_pending:
-                        if self.isInterruptionRequested():
-                            cancel_scan()
-                            return
-                        drain_completed(block=True)
-
-                    existing = existing_index.get(p)
-                    previous_state = scan_state_by_path.get(p) if existing is not None else None
-                    if existing is not None and previous_state is not None:
-                        _existing_signature, existing_metadata, _existing_has_content = existing
-                        current_audio_signature = discovered_audio_signatures.get(p) or get_audio_signature(p)
-                        current_embedded_state_available = (
-                            not _scan_mode_allows_embedded(self.scan_lyrics_source_mode)
-                            or (
-                                previous_state.embedded_txt_present is not None
-                                and previous_state.embedded_lrc_present is not None
-                            )
-                        )
-                        if (
-                            previous_state.signature_version == TRACK_SCAN_STATE_SIGNATURE_VERSION
-                            and current_embedded_state_available
-                            and (previous_state.audio_mtime_ns, previous_state.audio_size) == current_audio_signature
-                        ):
-                            signature_started = time.perf_counter()
-                            current_sidecar_state = get_sidecar_scan_state(
-                                p,
-                                self.lyrics_lookup_subdir,
-                                metadata=existing_metadata,
-                                lyrics_file_pattern=self.lyrics_file_pattern,
-                                scan_lyrics_source_mode=self.scan_lyrics_source_mode,
-                                sidecar_lookup_cache=sidecar_lookup_cache,
-                                audio_signature=discovered_signatures.get(p),
-                                timing_hook=timings.record,
-                            )
-                            timings.record("signature_check_s", time.perf_counter() - signature_started)
-                            if previous_state.sidecar_signature == current_sidecar_state.signature:
-                                timings.record("audio_fast_path_s", 0.0000001)
-                                timings.record("audio_fast_path_count", 1)
-                                timings.record("audio_fast_path_hit_count", 1)
-                                scanned += 1
-                                unchanged += 1
-                                maybe_emit_progress(p)
-                                drain_completed(block=False)
-                                continue
-
-                            # Normalized DB entity names can render a different set
-                            # of missing metadata-based candidates than the original
-                            # audio tags. If neither state has a sidecar, this hash-only
-                            # difference cannot change effective lyrics; update only the
-                            # scan state instead of replacing the track row.
-                            if _no_sidecars_present(previous_state) and (
-                                not current_sidecar_state.txt_present and not current_sidecar_state.lrc_present
-                            ):
-                                pending_scan_states[p] = dataclasses.replace(
-                                    previous_state,
-                                    sidecar_signature=current_sidecar_state.signature,
-                                    sidecar_txt_present=False,
-                                    sidecar_lrc_present=False,
-                                    last_scan_at=time.time(),
-                                )
-                                scanned += 1
-                                unchanged += 1
-                                maybe_emit_progress(p)
-                                drain_completed(block=False)
-                                continue
-
-                            legacy_signature = current_sidecar_state.file_signature
-                            if legacy_signature is None:
-                                legacy_signature_started = time.perf_counter()
-                                legacy_signature = get_audio_file_signature(
-                                    p,
-                                    self.lyrics_lookup_subdir,
-                                    metadata=existing_metadata,
-                                    lyrics_file_pattern=self.lyrics_file_pattern,
-                                    scan_lyrics_source_mode=self.scan_lyrics_source_mode,
-                                    audio_signature=discovered_signatures.get(p),
-                                    sidecar_lookup_cache=sidecar_lookup_cache,
-                                    timing_hook=timings.record,
-                                    count_hook=timings.record,
-                                )
-                                timings.record("signature_lookup_s", time.perf_counter() - legacy_signature_started)
-                            sidecar_result = _scan_sidecar_only_for_path(
-                                p,
-                                replace_existing=True,
-                                metadata=existing_metadata,
-                                previous_state=previous_state,
-                                sidecar_state=current_sidecar_state,
-                                legacy_signature=legacy_signature,
-                                lyrics_lookup_subdir=self.lyrics_lookup_subdir,
-                                lyrics_file_pattern=self.lyrics_file_pattern,
-                                scan_lyrics_source_mode=self.scan_lyrics_source_mode,
-                                sidecar_lookup_cache=sidecar_lookup_cache,
-                                timings=timings,
-                            )
-                            if sidecar_result.track is not None:
-                                scanned += 1
-                                handle_scan_result(sidecar_result)
-                                if len(batch) >= LIBRARY_SCAN_BATCH_SIZE:
-                                    flush_batch(p)
-                                else:
-                                    maybe_emit_progress(p)
-                                drain_completed(block=False)
-                                continue
-
-                    if existing is not None and previous_state is None:
-                        existing_signature, existing_metadata, existing_has_content = existing
-                        legacy_signature_started = time.perf_counter()
-                        legacy_signature = get_audio_file_signature(
-                            p,
-                            self.lyrics_lookup_subdir,
-                            metadata=existing_metadata,
-                            lyrics_file_pattern=self.lyrics_file_pattern,
-                            scan_lyrics_source_mode=self.scan_lyrics_source_mode,
-                            audio_signature=discovered_signatures.get(p),
-                            sidecar_lookup_cache=sidecar_lookup_cache,
-                            timing_hook=timings.record,
-                            count_hook=timings.record,
-                        )
-                        timings.record("signature_check_s", time.perf_counter() - legacy_signature_started)
-                        if existing_signature == legacy_signature:
-                            current_sidecar_state = get_sidecar_scan_state(
-                                p,
-                                self.lyrics_lookup_subdir,
-                                metadata=existing_metadata,
-                                lyrics_file_pattern=self.lyrics_file_pattern,
-                                scan_lyrics_source_mode=self.scan_lyrics_source_mode,
-                                sidecar_lookup_cache=sidecar_lookup_cache,
-                                audio_signature=discovered_signatures.get(p),
-                                timing_hook=timings.record,
-                            )
-                            track_id = existing_track_ids.get(p)
-                            if track_id is not None:
-                                use_embedded = _scan_mode_allows_embedded(self.scan_lyrics_source_mode)
-                                pending_scan_states[p] = TrackScanState(
-                                    track_id=track_id,
-                                    audio_mtime_ns=discovered_audio_signatures.get(p, (None, None))[0],
-                                    audio_size=discovered_audio_signatures.get(p, (None, None))[1],
-                                    sidecar_signature=current_sidecar_state.signature,
-                                    embedded_txt_present=False if use_embedded and not existing_has_content else None,
-                                    embedded_lrc_present=False if use_embedded and not existing_has_content else None,
-                                    sidecar_txt_present=current_sidecar_state.txt_present
-                                    if _scan_mode_allows_sidecar(self.scan_lyrics_source_mode)
-                                    else None,
-                                    sidecar_lrc_present=current_sidecar_state.lrc_present
-                                    if _scan_mode_allows_sidecar(self.scan_lyrics_source_mode)
-                                    else None,
-                                    signature_version=TRACK_SCAN_STATE_SIGNATURE_VERSION,
-                                    last_scan_at=time.time(),
-                                )
-                            scanned += 1
-                            unchanged += 1
-                            maybe_emit_progress(p)
-                            drain_completed(block=False)
-                            continue
-
-                    futures[
-                        executor.submit(
-                            _scan_track_for_path,
-                            p,
-                            replace_existing=existing is not None,
-                            lyrics_lookup_subdir=self.lyrics_lookup_subdir,
-                            lyrics_file_pattern=self.lyrics_file_pattern,
-                            scan_lyrics_source_mode=self.scan_lyrics_source_mode,
-                            audio_signature=discovered_signatures.get(p),
-                            audio_signature_ns=discovered_audio_signatures.get(p),
-                            sidecar_lookup_cache=sidecar_lookup_cache,
-                            timings=timings,
-                        )
-                    ] = None
-                    drain_completed(block=False)
-
-                while futures:
-                    if self.isInterruptionRequested():
-                        cancel_scan()
-                        return
-                    drain_completed(block=True)
-            finally:
-                executor.shutdown(wait=executor_shutdown_wait, cancel_futures=not executor_shutdown_wait)
-
-            if batch or pending_replacements or pending_scan_states:
-                flush_batch("")
-
-            if removed_paths:
-                flush_started = time.perf_counter()
-                delete_tracks_by_paths(db, removed_paths)
-                timings.record("db_flush_s", time.perf_counter() - flush_started)
-
-            prune_started = time.perf_counter()
-            prune_library(db)
-            timings.record("db_flush_s", time.perf_counter() - prune_started)
-            timings.merge()
-            self.progress_signal.emit(scanned, total, "", time.perf_counter() - started_at)
-
-            total_elapsed = time.perf_counter() - started_at
-            logger.info(
-                "Library scan summary: %d discovered, %d scanned, %d unchanged, %d updated, %d removed, %d worker failures",
-                total,
-                scanned,
-                unchanged,
-                updated,
-                removed,
-                worker_failures,
-            )
-            cumulative_worker_s = (
-                timings.path_discovery_s
-                + timings.audio_fast_path_s
-                + timings.signature_check_s
-                + timings.signature_lookup_s
-                + timings.signature_audio_stat_s
-                + timings.signature_sidecar_stat_s
-                + timings.metadata_read_s
-                + timings.embedded_lyrics_read_s
-                + timings.sidecar_lookup_s
-                + timings.db_flush_s
-            )
-            logger.info(
-                "Library scan timing totals are cumulative worker time across workers; wall time is %.3fs.",
-                total_elapsed,
-            )
-            logger.info(
-                "Library scan cumulative worker time: %.3fs (%.2fx wall time)",
-                cumulative_worker_s,
-                (cumulative_worker_s / total_elapsed) if total_elapsed > 0 else 0.0,
-            )
-            if total_elapsed > 0:
-                logger.info(
-                    "Library scan average throughput: %.2f tracks/sec (%d tracks in %.2fs wall time)",
-                    scanned / total_elapsed,
-                    scanned,
-                    total_elapsed,
-                )
-            logger.debug("Library scan path discovery cumulative worker time: %.3fs", timings.path_discovery_s)
-            logger.debug(
-                "Library scan audio-only fast path cumulative worker time: %.3fs (%d attempts, %d hits)",
-                timings.audio_fast_path_s,
-                timings.audio_fast_path_count,
-                timings.audio_fast_path_hit_count,
-            )
-            logger.debug(
-                "Library scan signature check cumulative worker time: %.3fs (%d checks)",
-                timings.signature_check_s,
-                timings.signature_check_count,
-            )
-            logger.debug(
-                "Library scan signature audio stat cumulative worker time: %.3fs",
-                timings.signature_audio_stat_s,
-            )
-            logger.debug(
-                "Library scan signature sidecar stat cumulative worker time: %.3fs (%d candidates)",
-                timings.signature_sidecar_stat_s,
-                timings.signature_sidecar_candidate_count,
-            )
-            logger.debug(
-                "Library scan metadata read cumulative worker time: %.3fs (%d reads)",
-                timings.metadata_read_s,
-                timings.metadata_read_count,
-            )
-            logger.debug(
-                "Library scan embedded lyrics read cumulative worker time: %.3fs (%d reads)",
-                timings.embedded_lyrics_read_s,
-                timings.embedded_lyrics_read_count,
-            )
-            logger.debug(
-                "Library scan signature lookup cumulative worker time: %.3fs",
-                timings.signature_lookup_s,
-            )
-            logger.debug(
-                "Library scan sidecar lookup cumulative worker time: %.3fs (%d lookups)",
-                timings.sidecar_lookup_s,
-                timings.sidecar_lookup_count,
-            )
-            logger.debug(
-                "Library scan DB flush cumulative worker time: %.3fs (%d flushes)",
-                timings.db_flush_s,
-                timings.db_flush_count,
-            )
-            if not _scan_mode_allows_sidecar(self.scan_lyrics_source_mode) and (
-                timings.sidecar_lookup_s > 0 or timings.signature_sidecar_stat_s > 0
-            ):
-                logger.warning(
-                    "Library scan recorded sidecar timing while scan mode=%s; this suggests a caller/config mismatch.",
-                    self.scan_lyrics_source_mode,
-                )
-            msg = f"Library scanning complete. Updated {updated}, unchanged {unchanged}, removed {removed}."
-            if reattached:
-                msg += f" Reattached lyrics for {reattached} moved file(s)."
-            self.finished_signal.emit(True, msg)
+            message = _LibraryScan(self, db).run()
+            self.finished_signal.emit(True, message)
+        except _ScanCancelled:
+            self.finished_signal.emit(False, "Library scan cancelled.")
         except ScanRootUnavailableError as exc:
             logger.error("Library scan aborted before reconciliation: %s", exc)
             self.finished_signal.emit(False, f"Scan failed: {exc}")
