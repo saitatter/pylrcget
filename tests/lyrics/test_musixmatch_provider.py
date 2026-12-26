@@ -158,6 +158,13 @@ def test_musixmatch_website_transport_reads_next_data_lyrics():
     assert session.calls[0][0].endswith("/lyrics/Artist/Song")
 
 
+def test_musixmatch_requests_identify_the_app_instead_of_a_browser():
+    session = _Session([])
+    MusixmatchClient(session=session)
+
+    assert session.headers["User-Agent"] == "PyLrcGet"
+
+
 def test_musixmatch_official_mode_requires_api_key():
     with pytest.raises(MusixmatchError) as error:
         MusixmatchClient(mode="official")

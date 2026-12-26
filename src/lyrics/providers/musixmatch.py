@@ -34,6 +34,8 @@ MUSIXMATCH_PROVIDER_ID = "musixmatch"
 MUSIXMATCH_WEBSITE_BASE_URL = "https://www.musixmatch.com"
 MUSIXMATCH_DESKTOP_BASE_URL = "https://apic-desktop.musixmatch.com/ws/1.1/"
 MUSIXMATCH_OFFICIAL_BASE_URL = "https://api.musixmatch.com/ws/1.1/"
+# The website answers HTTP 403 to clients that pretend to be a browser.
+MUSIXMATCH_USER_AGENT = "PyLrcGet"
 MUSIXMATCH_APP_ID = "web-desktop-app-v1.0"
 _TIMESTAMP_RE = re.compile(r"\[\d{1,3}:\d{2}(?:\.\d{1,3})?\]")
 
@@ -106,10 +108,7 @@ class MusixmatchClient:
         self.session.headers.update(
             {
                 "Accept": "application/json",
-                "User-Agent": (
-                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140 Safari/537.36"
-                ),
+                "User-Agent": MUSIXMATCH_USER_AGENT,
             }
         )
         self._token: str | None = None
