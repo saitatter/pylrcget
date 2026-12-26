@@ -437,29 +437,29 @@ class _AiSyncRun:
     def _align_words(self, segments: list[dict], *, language: str, chunked: bool) -> list[dict]:
         """Add word times, retrying on the CPU and keeping the segments on failure."""
         try:
-            aligned = self._align_on(self.device, segments, language)
-            if chunked and _should_use_per_chunk_alignment(segments, aligned):
-                return self._align_on(self.device, segments, language, per_chunk=True)
-            return aligned
+            return self._align_on(self.device, segments, language, chunked=chunked)
         except Exception as exc:  # noqa: BLE001
             if self.device == "cpu":
                 logger.warning("CPU alignment failed, using raw segments: %s", exc)
                 return segments
             logger.warning("Alignment on %s failed, retrying on CPU: %s", self.device, exc)
         try:
-            return self._align_on("cpu", segments, language, per_chunk=chunked)
+            return self._align_on("cpu", segments, language, chunked=chunked, try_whole=not chunked)
         except Exception as exc:  # noqa: BLE001
             logger.warning("CPU alignment also failed, using raw segments: %s", exc)
             return segments
 
-    def _align_on(self, device: str, segments, language: str, *, per_chunk: bool = False) -> list[dict]:
+    def _align_on(
+        self, device: str, segments, language: str, *, chunked: bool, try_whole: bool = True
+    ) -> list[dict]:
         align_model, metadata = _get_cached_align_model(self.whisperx, language_code=language, device=device)
-        if per_chunk:
-            return _align_segments_per_chunks(
-                self.whisperx, segments, align_model, metadata, self.audio, device
-            )
-        aligned = self.whisperx.align(segments, align_model, metadata, self.audio, device)
-        return aligned.get("segments", [])
+        if try_whole:
+            aligned = self.whisperx.align(segments, align_model, metadata, self.audio, device).get("segments", [])
+            if not chunked or not _should_use_per_chunk_alignment(segments, aligned):
+                return aligned
+        return _align_segments_per_chunks(
+            self.whisperx, segments, align_model, metadata, self.audio, device
+        )
 
     # Second attempts for weak passages
 
