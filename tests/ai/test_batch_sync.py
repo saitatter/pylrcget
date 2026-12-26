@@ -164,7 +164,8 @@ def test_batch_result_updates_only_the_draft_in_an_isolated_database(tmp_path):
         view = MagicMock()
         window = SimpleNamespace(
             app_state=SimpleNamespace(db=db), _editing_track_id=track_id,
-            _set_track_lyrics_views=MagicMock(), track_list=view, albums_tab=view,
+            _set_track_lyrics_views=MagicMock(), _dirty_lyrics_timer=MagicMock(),
+            _pending_dirty_lyrics=None, track_list=view, albums_tab=view,
             artists_tab=view, album_artists_tab=view,
         )
         assert MainWindow._on_auto_sync_finished(

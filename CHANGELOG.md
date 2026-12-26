@@ -3,6 +3,10 @@
 ## Unreleased
 
 ### Fixes
+- Starting AI sync for several tracks no longer replaces the open track's draft with an empty one or with lyrics edited earlier on another track.
+- An edit made just before discarding a draft, applying search results, dropping a lyrics file or finishing AI sync no longer comes back over the newer lyrics.
+- Applying lyrics from search updates the status icons, and saving a track that has left the library reports the failure.
+- Publishing synced lyrics keeps text in square brackets in the plain version, and the publish window stays open until the result is known.
 - The macOS app starts again instead of failing to load the Python library, and shows the PyLrcGet icon (#72).
 - Rescanning a changed audio or lyrics file keeps the track's unsaved draft and any lyrics stored only in the library, and a file that is temporarily unreadable no longer drops its track.
 - Refreshing an MP3, M4A or WAV track, or dropping one into the window, keeps its real title and album instead of showing the file name and "Unknown Album".

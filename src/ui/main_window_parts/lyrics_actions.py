@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QDialog
 
 from core.tracklist_models import LyricsState
 from core.utils import ms_to_ts as _ms_to_ts
-from core.utils import parse_lrc
+from core.utils import parse_lrc, plain_text_from_lrc
 from db.queries import (
     clear_track_dirty_lyrics,
     get_config,
@@ -65,6 +65,17 @@ def update_single_track_lyrics_state(window, track) -> None:
     window.album_artists_tab.update_track_lyrics_state(track_id, state)
 
 
+def _warn_outputs_busy(window) -> None:
+    notify_user(
+        window.app_state,
+        "Lyrics saved in the library, but lyrics files are still being written for other tracks. "
+        "Save again later to update the files of this track.",
+        "warning",
+        show_status=window._show_status_message,
+        status_timeout_ms=5000,
+    )
+
+
 def on_lyrics_save_requested(window, lrc: str, txt: str) -> None:
     track_id = window._editing_track_id
     if track_id is None:
@@ -81,6 +92,7 @@ def on_lyrics_save_requested(window, lrc: str, txt: str) -> None:
 
     for view in window._all_lyrics_views():
         view.set_save_feedback("loading", "Saving...")
+    drop_pending_draft(window)
     try:
         if lrc.strip():
             update_track_synced_lyrics(window.app_state.db, track_id, lrc.strip(), (txt or "").strip())
@@ -99,8 +111,8 @@ def on_lyrics_save_requested(window, lrc: str, txt: str) -> None:
         for view in window._all_lyrics_views():
             view.set_save_feedback("success", "Saved")
         if not window._sync_track_lyrics_outputs(track):
-            window._show_status_message("Lyrics output sync is already running.", 3000)
-    except (sqlite3.Error, OSError, ValueError) as exc:
+            _warn_outputs_busy(window)
+    except (sqlite3.Error, KeyError, OSError, ValueError) as exc:
         log_and_notify(
             window.app_state,
             logger,
@@ -192,8 +204,7 @@ def on_propagate_lyrics_requested(window, lrc: str, txt: str) -> None:
         view.set_sync_others_feedback("loading", "Syncing...")
 
     try:
-        if window._dirty_lyrics_timer.isActive():
-            window._dirty_lyrics_timer.stop()
+        drop_pending_draft(window)
 
         applied_ids = [int(source_track_id), *[int(track_id) for track_id in target_ids]]
         output_errors: list[str] = []
@@ -229,7 +240,7 @@ def on_propagate_lyrics_requested(window, lrc: str, txt: str) -> None:
             logger.warning("Lyrics propagation output sync issue: %s", error)
         for view in window._all_lyrics_views():
             view.set_sync_others_feedback("success", "Synced")
-    except (sqlite3.Error, OSError, ValueError) as exc:
+    except (sqlite3.Error, KeyError, OSError, ValueError) as exc:
         log_and_notify(
             window.app_state,
             logger,
@@ -266,20 +277,31 @@ def on_dirty_lyrics_changed(window, lrc: str, txt: str) -> None:
         return
     if window._editing_track_id is None:
         return
-    window._pending_dirty_lrc = lrc
-    window._pending_dirty_txt = txt
+    window._pending_dirty_lyrics = (int(window._editing_track_id), lrc, txt)
     window._dirty_lyrics_timer.start()
 
 
+def drop_pending_draft(window) -> None:
+    """Forget an edit that newer lyrics for the same track have replaced."""
+    window._dirty_lyrics_timer.stop()
+    window._pending_dirty_lyrics = None
+
+
 def flush_dirty_lyrics(window) -> None:
-    track_id = window._editing_track_id
-    if track_id is None:
+    """Store the edit waiting to become a draft, if there is one."""
+    pending = window._pending_dirty_lyrics
+    drop_pending_draft(window)
+    if pending is None:
         return
-    lrc = window._pending_dirty_lrc
-    txt = window._pending_dirty_txt
+    track_id, lrc, txt = pending
     try:
         draft_lrc, draft_txt = canonical_lyrics_pair(lrc, txt)
-        saved_lrc, saved_txt = window._editing_saved_lyrics
+        is_open = window._editing_track_id == track_id
+        if is_open:
+            saved_lrc, saved_txt = window._editing_saved_lyrics
+        else:
+            saved = get_track_by_id(window.app_state.db, track_id)
+            saved_lrc, saved_txt = canonical_lyrics_pair(saved.lrc_lyrics, saved.txt_lyrics)
         has_dirty = (draft_lrc, draft_txt) != (saved_lrc, saved_txt)
         if has_dirty:
             update_track_dirty_lyrics(window.app_state.db, int(track_id), draft_lrc, draft_txt)
@@ -289,9 +311,10 @@ def flush_dirty_lyrics(window) -> None:
         window.albums_tab.set_dirty_lyrics_state(int(track_id), has_dirty)
         window.artists_tab.set_dirty_lyrics_state(int(track_id), has_dirty)
         window.album_artists_tab.set_dirty_lyrics_state(int(track_id), has_dirty)
-        for view in window._all_lyrics_views():
-            view._set_dirty_badge(has_dirty)
-    except sqlite3.Error as exc:
+        if is_open:
+            for view in window._all_lyrics_views():
+                view._set_dirty_badge(has_dirty)
+    except (sqlite3.Error, KeyError) as exc:
         logger.warning("Failed to save dirty lyrics draft for track %s: %s", track_id, exc)
 
 
@@ -299,13 +322,14 @@ def on_discard_draft_requested(window) -> None:
     track_id = window._editing_track_id
     if track_id is None:
         return
+    drop_pending_draft(window)
     try:
         clear_track_dirty_lyrics(window.app_state.db, int(track_id))
         track = get_track_by_id(window.app_state.db, int(track_id))
         window._set_track_lyrics_views(track)
         window._mark_track_lyrics_clean(track)
         window._show_status_message("Draft discarded.", 2500)
-    except sqlite3.Error as exc:
+    except (sqlite3.Error, KeyError) as exc:
         logger.warning("Failed to discard dirty lyrics draft for track %s: %s", track_id, exc)
 
 
@@ -437,22 +461,30 @@ def search_current_track_lyrics(window) -> None:
     def _on_lyrics_selected(plain: str, synced: str):
         synced_text = synced.strip()
         plain_text = plain.strip()
-        if synced_text:
-            if not plain_text:
-                from core.utils import plain_text_from_lrc
-
-                plain_text = plain_text_from_lrc(synced_text)
-            update_track_synced_lyrics(window.app_state.db, track_id, synced_text, plain_text)
-        elif plain_text:
-            update_track_plain_lyrics(window.app_state.db, track_id, plain_text)
         if not synced_text and not plain_text:
             return
-
-        refreshed_track = get_track_by_id(window.app_state.db, track_id)
+        if synced_text and not plain_text:
+            plain_text = plain_text_from_lrc(synced_text)
+        drop_pending_draft(window)
+        try:
+            refreshed_track = window._save_lyrics_text_to_track(track_id, synced_text, plain_text)
+        except (sqlite3.Error, KeyError, ValueError) as exc:
+            log_and_notify(
+                window.app_state,
+                logger,
+                logging.ERROR,
+                exception_message("Failed to apply lyrics from search", exc),
+                "error",
+                show_status=window._show_status_message,
+                status_timeout_ms=4000,
+            )
+            return
         window._set_track_lyrics_views(refreshed_track)
+        window._mark_track_lyrics_clean(refreshed_track)
+        window._update_single_track_lyrics_state(refreshed_track)
         window._show_status_message("Lyrics applied from search.", 3000)
         if not window._sync_track_lyrics_outputs(refreshed_track):
-            window._show_status_message("Lyrics output sync is already running.", 3000)
+            _warn_outputs_busy(window)
 
     dialog.lyricsSelected.connect(_on_lyrics_selected)
     dialog.exec()

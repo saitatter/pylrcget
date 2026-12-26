@@ -154,8 +154,8 @@ class MainWindow(QMainWindow):
         self._dirty_lyrics_timer.setSingleShot(True)
         self._dirty_lyrics_timer.setInterval(DIRTY_LYRICS_FLUSH_MS)
         self._dirty_lyrics_timer.timeout.connect(self._flush_dirty_lyrics)
-        self._pending_dirty_lrc: str = ""
-        self._pending_dirty_txt: str = ""
+        # The edited track with its latest text, until the draft is stored.
+        self._pending_dirty_lyrics: tuple[int, str, str] | None = None
         self._recent_toast_messages: set[str] = set()
         self.hotkey_hints = HotkeyHintManager(self)
         self.scanner = None
@@ -1033,6 +1033,8 @@ class MainWindow(QMainWindow):
         else:
             lrc, plain = "", text
 
+        if self._editing_track_id == int(track_id):
+            lyrics_actions.drop_pending_draft(self)
         try:
             update_track_dirty_lyrics(self.app_state.db, int(track_id), lrc, plain)
             track = get_track_by_id(self.app_state.db, int(track_id))
@@ -1049,7 +1051,7 @@ class MainWindow(QMainWindow):
                 show_status=self._show_status_message,
                 status_timeout_ms=4000,
             )
-        except (sqlite3.Error, ValueError) as exc:
+        except (sqlite3.Error, KeyError, ValueError) as exc:
             log_and_notify(
                 self.app_state,
                 logger,
@@ -1061,9 +1063,7 @@ class MainWindow(QMainWindow):
             )
 
     def closeEvent(self, event: QCloseEvent) -> None:
-        if self._dirty_lyrics_timer.isActive():
-            self._dirty_lyrics_timer.stop()
-            self._flush_dirty_lyrics()
+        self._flush_dirty_lyrics()
         if not self.ai_batch_sync.shutdown():
             self._show_status_message("AI sync is still shutting down. Please try closing again.")
             event.ignore()
@@ -1319,9 +1319,7 @@ class MainWindow(QMainWindow):
         self._set_track_lyrics_views(track)
 
     def _preview_track(self, track_id: int | None) -> None:
-        if self._dirty_lyrics_timer.isActive():
-            self._dirty_lyrics_timer.stop()
-            self._flush_dirty_lyrics()
+        self._flush_dirty_lyrics()
         if track_id is None:
             self._clear_selected_track_views()
             return
@@ -1360,6 +1358,7 @@ class MainWindow(QMainWindow):
             getattr(self, "track_list", None),
             getattr(getattr(self, "albums_tab", None), "track_list", None),
             getattr(getattr(getattr(self, "artists_tab", None), "album_browser", None), "track_list", None),
+            getattr(getattr(getattr(self, "album_artists_tab", None), "album_browser", None), "track_list", None),
         ):
             if track_list and hasattr(track_list, "table") and track_list.table.selectionModel():
                 track_list.table.selectionModel().clearSelection()
@@ -1738,6 +1737,7 @@ class MainWindow(QMainWindow):
             return False
 
         if not batch:
+            self._stop_ai_sync_watchdog()
             for view in self._all_lyrics_views():
                 view.btn_auto_sync.setEnabled(True)
                 view.btn_auto_sync.setText("Sync with AI")
@@ -1771,6 +1771,8 @@ class MainWindow(QMainWindow):
             if batch:
                 plain_source = batch_lyrics_source(track)
             plain = plain_source if plain_source else plain_text_from_lrc(lrc)
+            if self._editing_track_id == track_id:
+                lyrics_actions.drop_pending_draft(self)
             update_track_dirty_lyrics(self.app_state.db, int(track_id), lrc.strip(), plain.strip())
             if self._editing_track_id == track_id:
                 refreshed_track = get_track_by_id(self.app_state.db, int(track_id))
@@ -1788,7 +1790,7 @@ class MainWindow(QMainWindow):
                     status_timeout_ms=4000,
                 )
             return True
-        except (sqlite3.Error, OSError, ValueError) as exc:
+        except (sqlite3.Error, KeyError, OSError, ValueError) as exc:
             log_and_notify(
                 self.app_state,
                 logger,
@@ -1830,7 +1832,7 @@ class MainWindow(QMainWindow):
             return "Selecting the best alignment method…"
         if "loading whisperx" in lowered or "asr model" in lowered:
             return "Preparing speech recognition…"
-        if "transcrib" in lowered:
+        if "transcri" in lowered:
             return "Transcribing audio…"
         if "performing alignment" in lowered:
             return "Aligning lyrics…"
@@ -1895,12 +1897,8 @@ class MainWindow(QMainWindow):
         # Watchdog: if building LRC (final step) takes too long, show a soft timeout message
         try:
             # cancel previous watchdog if any when not in building step
-            if step != 4 and getattr(self, "_ai_sync_watchdog_timer", None):
-                try:
-                    self._ai_sync_watchdog_timer.stop()
-                except Exception:  # noqa: BLE001, S110
-                    pass
-                self._ai_sync_watchdog_timer = None
+            if step != 4:
+                self._stop_ai_sync_watchdog()
 
             if step >= max(1, total - 2) and not getattr(self, "_ai_sync_watchdog_timer", None):
                 # start a 2-minute watchdog that nudges the overlay if not completed
@@ -1918,6 +1916,12 @@ class MainWindow(QMainWindow):
             # non-fatal; overlay is advisory
             pass
 
+    def _stop_ai_sync_watchdog(self) -> None:
+        timer = getattr(self, "_ai_sync_watchdog_timer", None)
+        if timer is not None:
+            timer.stop()
+            self._ai_sync_watchdog_timer = None
+
     def _cancel_ai_sync(self) -> None:
         if self.ai_batch_sync.busy:
             self.ai_batch_sync.cancel()
@@ -1925,6 +1929,7 @@ class MainWindow(QMainWindow):
         worker = getattr(self, "_ai_sync_worker", None)
         if worker is not None and worker.isRunning():
             self._ai_sync_cancelled_worker = worker
+            self._stop_ai_sync_watchdog()
             worker.requestInterruption()
             overlay = getattr(self, "ai_sync_overlay", None)
             if overlay is not None:

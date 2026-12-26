@@ -4,6 +4,7 @@ import logging
 import re
 import time
 from dataclasses import dataclass
+from html import escape
 
 from PySide6.QtCore import Qt, QThread, QTimer, Signal
 from PySide6.QtWidgets import (
@@ -26,6 +27,7 @@ from core.lrclib_client import (
     RateLimitError,
     ServerError,
 )
+from core.utils import plain_text_from_lrc
 from ui.button_roles import set_button_role
 from ui.spacing import SPACE_2, SPACE_3, SPACE_4, set_layout_spacing
 
@@ -173,7 +175,7 @@ class PublishWorker(QThread):
                         "Publish attempt %d/%d failed (%s), retrying in %.1fs...",
                         attempt, max_retries, type(e).__name__, backoff_s,
                     )
-                    self.progress.emit(PublishProgress("Done", "Done", f"Retrying in {backoff_s:.0f}s..."))
+                    self.progress.emit(PublishProgress("Done", "Done", f"Retrying in {backoff_s:g}s..."))
                     time.sleep(backoff_s)
                     backoff_s *= 2
                     continue
@@ -223,6 +225,8 @@ class PublishLyricsDialog(QDialog):
         self._lint = lint_result or []
         self._is_synced = is_synced
         self._lrclib_instance = lrclib_instance
+        kind = "synchronized" if is_synced else "unsynchronized"
+        self._lyrics_description = f"the {kind} lyrics for <b>{escape(f'{title} - {artist_name}')}</b>"
 
         self.resize(650, 420)
 
@@ -311,10 +315,7 @@ class PublishLyricsDialog(QDialog):
             self.btn_secondary.show()
         else:
             self.stack.setCurrentIndex(1)
-            kind = "synchronized" if is_synced else "unsynchronized"
-            self.info_label.setText(
-                f"Publish the {kind} lyrics for <b>{title} - {artist_name}</b> to the current LRCLIB instance?"
-            )
+            self._show_confirmation()
             self.btn_primary.setText("Publish Now")
             self.btn_secondary.show()
 
@@ -347,19 +348,24 @@ class PublishLyricsDialog(QDialog):
         if getattr(self, '_warnings_only', False) and not self._is_publishing:
             self._warnings_only = False
             self._lint = []
-            kind = "synchronized" if self._is_synced else "unsynchronized"
-            self.info_label.setText(
-                f"Publish the {kind} lyrics for <b>{self._payload['title']} - {self._payload['artistName']}</b> to the current LRCLIB instance?"
-            )
+            self._show_confirmation()
             self.stack.setCurrentIndex(1)
             self.btn_primary.setText("Publish Now")
             return
         if not self._is_publishing:
             self._start_publish()
 
+    def _show_confirmation(self) -> None:
+        self.info_label.setText(f"Publish {self._lyrics_description} to the current LRCLIB instance?")
+
     def _on_secondary(self):
+        self.reject()
+
+    def reject(self) -> None:
+        # Escape and the window close button also end here. The request cannot
+        # be taken back, so its result has to reach the caller.
         if not self._is_publishing:
-            self.reject()
+            super().reject()
 
     def _start_publish(self):
         self._is_publishing = True
@@ -368,19 +374,12 @@ class PublishLyricsDialog(QDialog):
         self.btn_secondary.setEnabled(False)
         self._set_primary_feedback("loading", "Publishing...")
 
-        # update text like Vue "Publishing..."
-        kind = "synchronized" if self._is_synced else "unsynchronized"
-        self.info_label.setText(
-            f"Publishing the {kind} lyrics for "
-            f"<b>{self._payload['title']} - {self._payload['artistName']}</b>..."
-        )
+        self.info_label.setText(f"Publishing {self._lyrics_description}...")
         self._set_progress(PublishProgress())
 
-        # build final payload like Vue does
         lyrics = self._payload["lyrics"] or ""
         if self._payload["isSynced"]:
-            # plain = strip timestamps
-            plain = re.sub(r"^\[(.*)\]\s*", "", lyrics, flags=re.MULTILINE)
+            plain = plain_text_from_lrc(lyrics)
             synced = lyrics
         else:
             plain = lyrics
@@ -411,7 +410,7 @@ class PublishLyricsDialog(QDialog):
 
         self.publish_result = False
         self._set_primary_feedback("error", "Retry Publish")
-        self.info_label.setText(f"<b>Publishing failed.</b><br>{msg}")
+        self.info_label.setText(f"<b>Publishing failed.</b><br>{escape(msg)}")
         self.btn_primary.setEnabled(True)
         self.btn_secondary.setEnabled(True)
 

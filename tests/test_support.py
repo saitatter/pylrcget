@@ -63,8 +63,10 @@ def qt_app():
         return None
     app = QApplication.instance() or QApplication([])
     # The app always uses Fusion; native styles have different default sizes.
-    if app.style().name().lower() != "fusion":
+    # Set it once: an application stylesheet hides the name of the base style.
+    if not app.property("testStyleApplied"):
         app.setStyle("Fusion")
+        app.setProperty("testStyleApplied", True)
     return app
 
 
