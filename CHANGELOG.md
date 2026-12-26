@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v1.16.3 (2026-12-26)
+
 ### Fixes
 - Starting AI sync for several tracks no longer replaces the open track's draft with an empty one or with lyrics edited earlier on another track.
 - An edit made just before discarding a draft, applying search results, dropping a lyrics file or finishing AI sync no longer comes back over the newer lyrics.
