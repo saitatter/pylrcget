@@ -1,67 +1,44 @@
 name: Release
 
+# tools/release.py pushes the tag with the login of a maintainer who may change
+# main, so the GitHub Actions token is enough here. The release is published
+# only after the tests and every package have passed.
+on:
+  push:
+    tags:
+      - "v*"
+
 concurrency:
-  group: release
+  group: release-${{ github.ref }}
   cancel-in-progress: false
 
-on:
-  workflow_dispatch:
-
 permissions:
-  contents: write
-  id-token: write
+  contents: read
 
 jobs:
-  verify:
-    uses: ./.github/workflows/tests.yml
-    permissions:
-      contents: read
-
-  release:
-    needs: verify
-    if: github.ref == 'refs/heads/main'
+  check:
     runs-on: ubuntu-latest
     outputs:
-      released: ${{ steps.semantic-release.outputs.released || 'false' }}
-      tag: ${{ steps.semantic-release.outputs.tag }}
-      version: ${{ steps.semantic-release.outputs.version }}
-      commit_sha: ${{ steps.semantic-release.outputs.commit_sha }}
-
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-          persist-credentials: false
 
-      - name: Semantic release
-        id: semantic-release
-        uses: python-semantic-release/python-semantic-release@v10.7.0
-        with:
-          changelog: true
-          github_token: ${{ secrets.RELEASE_PAT }}
-          git_committer_name: github-actions[bot]
-          git_committer_email: 41898282+github-actions[bot]@users.noreply.github.com
-          build: false
-
-      - name: Check out released history
-        if: steps.semantic-release.outputs.released == 'true'
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ steps.semantic-release.outputs.commit_sha }}
-          fetch-depth: 0
-
-      - name: Format release description
-        if: steps.semantic-release.outputs.released == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.RELEASE_PAT }}
-          RELEASE_TAG: ${{ steps.semantic-release.outputs.tag }}
+      - name: Check that the tag is on main and matches the package version
+        id: version
         run: |
-          python -m pip install "Pillow==12.3.0"
-          python tools/release_notes.py --repo "$GITHUB_REPOSITORY" --tag "$RELEASE_TAG" --banner --write
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+          version=$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")
+          test "v$version" = "$GITHUB_REF_NAME"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  verify:
+    needs: check
+    uses: ./.github/workflows/tests.yml
 
   build-release-assets:
-    needs: release
-    if: ${{ needs.release.outputs.released == 'true' }}
+    needs: check
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -69,19 +46,16 @@ jobs:
         include:
           - os: windows-latest
             architecture: x64
-            legacy_installer_name: pylrcget-windows-installer.exe
             archive_name: pylrcget-windows-x64.zip
             installer_name: pylrcget-windows-x64-installer.exe
             portable_name: pylrcget-windows-x64-portable.exe
           - os: ubuntu-latest
             architecture: x64
-            legacy_installer_name: pylrcget-linux.deb
             archive_name: pylrcget-linux-x64.tar.gz
             installer_name: pylrcget-linux-x64.deb
             portable_name: pylrcget-linux-x64-portable
           - os: macos-latest
             architecture: arm64
-            legacy_installer_name: pylrcget-macos.pkg
             archive_name: pylrcget-macos-arm64.tar.gz
             installer_name: pylrcget-macos-arm64.pkg
             portable_name: pylrcget-macos-arm64-portable
@@ -89,7 +63,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ needs.release.outputs.commit_sha }}
+          ref: ${{ github.sha }}
 
       - name: Set up Python
         uses: actions/setup-python@v7
@@ -160,7 +134,7 @@ jobs:
           [Setup]
           AppId=com.saitatter.pylrcget
           AppName=PyLrcGet
-          AppVersion=${{ needs.release.outputs.version }}
+          AppVersion=${{ needs.check.outputs.version }}
           DefaultDirName={autopf}\PyLrcGet
           DefaultGroupName=PyLrcGet
           UninstallDisplayIcon={app}\pylrcget.exe
@@ -202,7 +176,7 @@ jobs:
           cp packaging/linux/pylrcget.svg pkgroot/usr/share/icons/hicolor/scalable/apps/pylrcget.svg
           cat > pkgroot/DEBIAN/control <<EOF
           Package: pylrcget
-          Version: ${{ needs.release.outputs.version }}
+          Version: ${{ needs.check.outputs.version }}
           Section: utils
           Priority: optional
           Depends: ffmpeg
@@ -238,7 +212,7 @@ jobs:
             --root pkgroot \
             --scripts pkgroot-scripts \
             --identifier com.saitatter.pylrcget \
-            --version "${{ needs.release.outputs.version }}" \
+            --version "${{ needs.check.outputs.version }}" \
             --install-location / \
             "${{ matrix.installer_name }}"
 
@@ -247,39 +221,63 @@ jobs:
         with:
           name: ${{ matrix.archive_name }}
           path: ${{ matrix.archive_name }}
+          if-no-files-found: error
 
       - name: Upload workflow artifact (installer)
         uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.installer_name }}
           path: ${{ matrix.installer_name }}
+          if-no-files-found: error
 
       - name: Upload workflow artifact (portable)
         uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.portable_name }}
           path: ${{ matrix.portable_name }}
+          if-no-files-found: error
 
-      - name: Upload release asset (archive)
-        env:
-          GITHUB_TOKEN: ${{ secrets.RELEASE_PAT }}
-        run: gh release upload "${{ needs.release.outputs.tag }}" "${{ matrix.archive_name }}" --clobber
+  publish:
+    needs: [verify, build-release-assets]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
-      - name: Upload release asset (installer)
-        env:
-          GITHUB_TOKEN: ${{ secrets.RELEASE_PAT }}
-        run: gh release upload "${{ needs.release.outputs.tag }}" "${{ matrix.installer_name }}" --clobber
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13.15"
 
-      - name: Upload release asset (portable)
-        env:
-          GITHUB_TOKEN: ${{ secrets.RELEASE_PAT }}
-        run: gh release upload "${{ needs.release.outputs.tag }}" "${{ matrix.portable_name }}" --clobber
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: pylrcget-*
+          path: release-assets
+          merge-multiple: true
 
-      - name: Publish installer alias for existing updaters
-        env:
-          GITHUB_TOKEN: ${{ secrets.RELEASE_PAT }}
-          INSTALLER: ${{ matrix.installer_name }}
-          LEGACY_INSTALLER: ${{ matrix.legacy_installer_name }}
+      - name: Publish the release with its files
         run: |
-          python -c "import os,shutil; shutil.copyfile(os.environ['INSTALLER'], os.environ['LEGACY_INSTALLER'])"
-          gh release upload "${{ needs.release.outputs.tag }}" "${{ matrix.legacy_installer_name }}#${{ matrix.legacy_installer_name }} (${{ matrix.architecture }}; older updater compatibility)" --clobber
+          python tools/release_notes.py --repo "$GITHUB_REPOSITORY" --tag "$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
+          cd release-assets
+          # Installed versions look for the previous installer names.
+          cp pylrcget-windows-x64-installer.exe pylrcget-windows-installer.exe
+          cp pylrcget-linux-x64.deb pylrcget-linux.deb
+          cp pylrcget-macos-arm64.pkg pylrcget-macos.pkg
+          alias_label="older updater compatibility"
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" \
+            pylrcget-windows-x64.zip pylrcget-windows-x64-installer.exe pylrcget-windows-x64-portable.exe \
+            pylrcget-linux-x64.tar.gz pylrcget-linux-x64.deb pylrcget-linux-x64-portable \
+            pylrcget-macos-arm64.tar.gz pylrcget-macos-arm64.pkg pylrcget-macos-arm64-portable \
+            "pylrcget-windows-installer.exe#pylrcget-windows-installer.exe (x64; $alias_label)" \
+            "pylrcget-linux.deb#pylrcget-linux.deb (x64; $alias_label)" \
+            "pylrcget-macos.pkg#pylrcget-macos.pkg (arm64; $alias_label)"
+
+      - name: Add the release artwork
+        run: |
+          python -m pip install "Pillow==12.3.0"
+          python tools/release_notes.py --repo "$GITHUB_REPOSITORY" --tag "$GITHUB_REF_NAME" --banner --write

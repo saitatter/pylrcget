@@ -9,7 +9,7 @@
   Fixes and Refactors describe shipped behavior; improve the existing Features
   entry when correcting unreleased work. Check the latest published tag if unsure.
 - Use plain text without emoji in documentation, release notes and UI copy.
-- Release through the Release workflow on `main`; never bump versions, publish,
+- Release with `python tools/release.py --push` on `main`; never bump versions, publish,
   push, rewrite history or replace tags unless the user requests it.
 - Prefer rebase merges for PRs with several focused commits; squash a PR only
   when it represents one change. Follow `docs/release-notes.md`.
