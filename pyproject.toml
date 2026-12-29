@@ -33,11 +33,12 @@ dev = [
     "pytest-cov==7.1.0",
     "ruff==0.17.3",
 ]
-release = ["Pillow==12.3.0"]
+release = ["Pillow==12.3.0", "python-semantic-release==10.7.0"]
 
 [tool.semantic_release]
 version_toml = ["pyproject.toml:project.version"]
 commit_parser = "conventional"
+commit_author = { env = "GIT_COMMIT_AUTHOR" }
 commit_message = "chore(release): {version}\n\nRecord the reviewed changelog and package version."
 tag_format = "v{version}"
 allow_zero_version = true

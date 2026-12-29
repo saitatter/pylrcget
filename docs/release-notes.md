@@ -6,11 +6,15 @@ outcome for users, grouping related changes. Keep emoji out of these files.
 Fixes and Refactors apply to published behavior; update the original Features
 entry for corrections to unreleased work.
 
-Run the Release workflow manually on `main`. Conventional commits determine
-the version. The changelog template moves the reviewed Unreleased entries under
+Preview with `python tools/release.py` on an up-to-date `main`, then add
+`--push`. It needs `pip install -e ".[release]"`, the GitHub CLI and a git login
+that may push to `main`. It pushes the version commit and its tag; the tag starts
+the Release workflow, which publishes only after the tests and every package have
+passed. If the workflow fails for a reason outside the code, run it again on
+GitHub. Conventional commits determine the version. The changelog template moves the reviewed Unreleased entries under
 the new version and date, preserves historical entries, and leaves an empty
 Unreleased section. Semantic-release commits the changelog and package version
-before creating the tag. Do not bump versions or tag manually.
+before creating the tag. Do not bump versions or tag by hand.
 
 The release description contains `Changes since last release:`, a short
 summary, a separator, and `What's Changed`: every non-merge commit in the tag
@@ -57,7 +61,8 @@ at its immutable commit in the release description. Emoji revisions use
 `vX.Y.Z-emoji.webp` and a matching JSON snapshot, preserving earlier artwork. The artwork does not appear in
 the application downloads. Existing per-tag artwork is reused, never overwritten.
 Keep this branch and its history: removing it can break past release images.
-The existing `RELEASE_PAT` must be allowed to create and update that branch.
+The GitHub Actions token creates and updates that branch, so it must stay outside
+branch rules that require pull requests. No personal token is needed.
 
 ## Historical release descriptions
 

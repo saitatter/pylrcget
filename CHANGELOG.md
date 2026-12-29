@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### CI & Build
+- Releases start from a tag made with `tools/release.py`, need no personal access token, and appear only when every package is ready.
+
 ## v1.16.3 (2026-12-26)
 
 ### Fixes

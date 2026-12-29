@@ -26,7 +26,7 @@ the change, issue references, and the checks you actually ran.
 
 Keep documentation in [docs](docs/README.md), reusable developer tools in
 `tools/`, and generated reports outside Git. Use rebase merging for PRs with
-several focused commits. Releases are prepared by the manual Release workflow
+several focused commits. Releases are made with `tools/release.py`
 on `main`, as described in [release notes](docs/release-notes.md).
 
 Contributions are distributed under this project's [MIT license](LICENSE).
